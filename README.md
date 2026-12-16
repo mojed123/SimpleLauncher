@@ -6,6 +6,10 @@
 
 > SimpleLauncher is a lightweight Android home screen replacement with a built-in web console, designed for legacy Android 4.4+ devices and portable Wi-Fi routers. It has zero third-party dependencies and is licensed under the MIT License.
 
+## 下载
+
+编译好的 APK（`SimpleLauncher-v1.9.apk`，armeabi-v7a / x86）可在 [Releases](https://github.com/mojed123/SimpleLauncher/releases) 页面下载。安装后需在系统弹出的选择框里选择「简易桌面」并点「始终」，将其设为默认主屏幕。
+
 ---
 
 ## 功能特性
