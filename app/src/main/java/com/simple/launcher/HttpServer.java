@@ -428,6 +428,37 @@ public class HttpServer implements Runnable {
                         + (started ? "已开始更新一次" : "更新正在进行中") + "\"}")
                         .getBytes("UTF-8");
                 contentType = "application/json; charset=utf-8";
+            } else if ("/update/state".equals(path)) {
+                body = UpdateManager.stateJson(context).getBytes("UTF-8");
+                contentType = "application/json; charset=utf-8";
+            } else if ("/update/check".equals(path)) {
+                // 阻塞数秒（按更新源顺序尝试 API / releases/latest），每连接独立线程处理
+                UpdateManager.Info info = UpdateManager.check(context);
+                body = info.toJson().getBytes("UTF-8");
+                contentType = "application/json; charset=utf-8";
+            } else if ("/update/install".equals(path)) {
+                boolean started = UpdateManager.startInstall(context);
+                String msg = started
+                        ? "已开始下载更新，请保持页面打开…"
+                        : "更新任务正在进行中，请稍候";
+                body = ("{\"ok\":" + started + ",\"msg\":\"" + escapeJson(msg) + "\"}")
+                        .getBytes("UTF-8");
+                contentType = "application/json; charset=utf-8";
+            } else if ("/update/mirror".equals(path)) {
+                String id = getParam(query, "id");
+                boolean ok = UpdateManager.setMirror(context, id);
+                body = ("{\"ok\":" + ok + ",\"mirror\":\"" + escapeJson(UpdateManager.getMirrorId(context))
+                        + "\",\"mirrorLabel\":\"" + escapeJson(UpdateManager.getMirrorLabel(context)) + "\"}")
+                        .getBytes("UTF-8");
+                contentType = "application/json; charset=utf-8";
+            } else if ("/update/custom".equals(path)) {
+                String prefix = getParam(query, "prefix");
+                boolean ok = UpdateManager.setCustomPrefix(context, prefix);
+                body = ("{\"ok\":" + ok + ",\"customPrefix\":\""
+                        + escapeJson(UpdateManager.getCustomPrefix(context)) + "\",\"msg\":\""
+                        + escapeJson(ok ? "已保存自定义镜像" : "镜像地址无效，需为 http:// 或 https:// 开头的地址") + "\"}")
+                        .getBytes("UTF-8");
+                contentType = "application/json; charset=utf-8";
             } else if ("/sms/list".equals(path)) {
                 body = SmsForwarder.recordsJson().getBytes("UTF-8");
                 contentType = "application/json; charset=utf-8";
@@ -1068,6 +1099,24 @@ public class HttpServer implements Runnable {
                 + "</div>"
                 + "<div class=\"muted\">重启约 1~2 分钟恢复；关机后设备直接断电，需重新插电开机。"
                 + "执行后本网页连接断开属正常现象。</div></div>"
+
+                + "<div class=\"panel\"><div class=\"panel-title\">软件更新"
+                + "<button class=\"mini\" onclick=\"loadUpdate()\">刷新</button></div>"
+                + "<div class=\"muted\" id=\"updateState\">当前版本：加载中…</div>"
+                + "<div class=\"form\"><label>更新源 / 镜像源（下载失败自动切换备用源）</label>"
+                + "<select id=\"updateMirror\" onchange=\"setUpdateMirror(this.value)\"></select></div>"
+                + "<div class=\"form\" id=\"updateCustomWrap\" style=\"display:none\">"
+                + "<label>自定义镜像前缀（拼在 GitHub 原始地址前，例如 https://gh-proxy.com/）</label>"
+                + "<input id=\"updateCustomPrefix\" placeholder=\"https://example.com/\">"
+                + "<div class=\"status-row\" style=\"margin-top:8px\">"
+                + "<button class=\"btn ghost\" onclick=\"saveUpdateCustom()\">保存镜像</button></div></div>"
+                + "<div class=\"status-row\" style=\"margin-top:10px\">"
+                + "<button class=\"btn\" onclick=\"checkUpdate()\">检测更新</button>"
+                + "<button class=\"btn ghost\" id=\"updateInstallBtn\" style=\"display:none\" onclick=\"installUpdate()\">下载并安装</button></div>"
+                + "<div class=\"muted\" id=\"updateProgress\" style=\"margin-top:8px\"></div>"
+                + "<div class=\"muted\" id=\"updateNotes\" style=\"white-space:pre-wrap;margin-top:6px\"></div>"
+                + "<div class=\"muted\">检查走 GitHub Releases（API 限流或失败时改用 releases/latest 重定向探测）；"
+                + "有 Root 时静默安装，无 Root 时调起系统安装界面。若桌面正在重启导致读取状态失败，稍等几秒刷新即可。</div></div>"
                 + "</div>"
 
                 // ---------- 第二页：WiFi ----------
@@ -1472,6 +1521,58 @@ public class HttpServer implements Runnable {
                 + "async function updateCertOnce(){"
                 + "try{var r=await (await fetch('/cert/update')).json();toast(r.msg);"
                 + "setTimeout(loadCert,1500)}catch(e){toast('更新请求失败')}}"
+                + "var updateInfo=null,updateTimer=null;"
+                + "function renderUpdateState(d){"
+                + "var cur=d.currentVersion||'';var st=document.getElementById('updateState');"
+                + "if(!st)return;var info=d.info||updateInfo;"
+                + "if(d.state==='downloading'||d.state==='verifying'){"
+                + "var pct=d.total>0?Math.floor(d.done*100/d.total):d.progress;"
+                + "st.textContent='当前版本：v'+cur+' · '+(d.message||'正在下载…')+(pct>=0?(' '+pct+'%'):'');}"
+                + "else if(d.state==='installing'){st.textContent='当前版本：v'+cur+' · '+(d.message||'正在安装…');}"
+                + "else if(d.state==='error'){st.textContent='当前版本：v'+cur+' · '+(d.message||'操作失败');}"
+                + "else{st.textContent='当前版本：v'+cur+' · 更新源：'+(d.mirrorLabel||'自动');}"
+                + "var sel=document.getElementById('updateMirror');"
+                + "if(sel&&d.mirrors){if(!sel.options.length){d.mirrors.forEach(function(m){"
+                + "var o=document.createElement('option');o.value=m.id;o.text=m.label;sel.add(o);});}"
+                + "sel.value=d.mirror||'auto';}"
+                + "var cw=document.getElementById('updateCustomWrap');"
+                + "if(cw)cw.style.display=(d.mirror==='custom')?'block':'none';"
+                + "var cp=document.getElementById('updateCustomPrefix');"
+                + "if(cp&&document.activeElement!==cp)cp.value=d.customPrefix||'';"
+                + "var pr=document.getElementById('updateProgress');"
+                + "if(pr)pr.textContent=(d.message&&d.state!=='idle')?d.message:'';"
+                + "if(info){var btn=document.getElementById('updateInstallBtn');"
+                + "if(btn)btn.style.display=(info.hasUpdate&&d.state!=='downloading'&&d.state!=='verifying'&&d.state!=='installing')?'inline-block':'none';"
+                + "var nt=document.getElementById('updateNotes');"
+                + "if(nt){if(info.hasUpdate){nt.textContent='发现新版本 v'+(info.latestVersion||'')+' · 来源：'+(info.source||'')+(info.publishedAt?(' · '+info.publishedAt):'')+(info.notes?('\\n'+info.notes):'');}"
+                + "else if(info.ok){nt.textContent='已是最新版本（来源：'+(info.source||'')+'）';}else{nt.textContent='';}}}}"
+                + "async function loadUpdate(){"
+                + "try{var d=await (await fetch('/update/state')).json();"
+                + "if(d.info)updateInfo=d.info;renderUpdateState(d);clearTimeout(updateTimer);"
+                + "if(d.state==='downloading'||d.state==='verifying'||d.state==='installing'){updateTimer=setTimeout(loadUpdate,1500);}"
+                + "}catch(e){var st=document.getElementById('updateState');"
+                + "if(st)st.textContent='状态读取失败（若正在安装，桌面重启后刷新页面即可）';}}"
+                + "async function checkUpdate(){"
+                + "var st=document.getElementById('updateState');if(st)st.textContent='正在检测更新…';"
+                + "toast('正在检查更新…');"
+                + "try{var info=await (await fetch('/update/check')).json();updateInfo=info;"
+                + "if(!info.ok){toast('检测失败：'+(info.error||'网络不可用'));}"
+                + "else if(info.hasUpdate){toast('发现新版本 v'+info.latestVersion);}"
+                + "else{toast('已是最新版本 v'+info.currentVersion);}"
+                + "loadUpdate();}catch(e){toast('检测请求失败');loadUpdate();}}"
+                + "async function installUpdate(){"
+                + "if(!updateInfo||!updateInfo.hasUpdate){toast('请先检测更新');return;}"
+                + "toast('开始下载更新…');"
+                + "try{var r=await (await fetch('/update/install')).json();toast(r.msg||'');loadUpdate();}"
+                + "catch(e){toast('请求失败');loadUpdate();}}"
+                + "async function setUpdateMirror(v){"
+                + "try{var r=await (await fetch('/update/mirror?id='+encodeURIComponent(v))).json();"
+                + "toast(r.ok?'已切换更新源：'+(r.mirrorLabel||v):'设置失败');loadUpdate();}"
+                + "catch(e){toast('设置失败');}}"
+                + "async function saveUpdateCustom(){"
+                + "var el=document.getElementById('updateCustomPrefix');var v=el?el.value:'';"
+                + "try{var r=await (await fetch('/update/custom?prefix='+encodeURIComponent(v))).json();"
+                + "toast(r.msg||'');loadUpdate();}catch(e){toast('保存失败');}}"
                 + "async function loadAdb(){"
                 + "try{var d=await (await fetch('/adb/state')).json();"
                 + "setSw(document.getElementById('adbSw'),d.enabled);"
@@ -1652,7 +1753,7 @@ public class HttpServer implements Runnable {
                 + "toast(r.msg||'命令已下发')}catch(e){toast('命令已下发，网页即将断开')}}"
                 + "checkNotice();"
                 + "bindScreen();loadDevice();loadSmsConfig();loadSms();loadSimAuto();loadAdb();"
-                + "loadScreenConfig();loadAutoWifi();loadUsb();loadNetMode();loadCert();"
+                + "loadScreenConfig();loadAutoWifi();loadUsb();loadNetMode();loadCert();loadUpdate();"
                 + "</script></body></html>";
     }
 

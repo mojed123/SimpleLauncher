@@ -1,14 +1,16 @@
 # SimpleLauncher · 简易桌面
 
-一个面向老设备与随身 WiFi 设备的轻量 Android 桌面启动器（Launcher），自带 Web 控制台。
+一个面向老设备与随身 WiFi 设备的轻量 Android 桌面启动器（Launcher），自带 Web 控制台。特别适合高通（Qualcomm）纸盒 410 系列随身 WiFi（msm8916 / Android 4.4.4）等设备使用。
 
 **零第三方依赖**：全部用 Android 系统 API 与原生 Java 实现（含一个内置迷你 HTTP 服务器），可运行在 Android 4.4.4（API 19）及以上系统，并向上兼容到 Android 16（API 36）。
 
-> SimpleLauncher is a lightweight Android home screen replacement with a built-in web console, designed for legacy Android 4.4+ devices and portable Wi-Fi routers. It has zero third-party dependencies and is licensed under the MIT License.
+> SimpleLauncher is a lightweight Android home screen replacement with a built-in web console, designed for legacy Android 4.4+ devices and portable Wi-Fi routers, especially Qualcomm-based "paper box 410" series portable Wi-Fi devices. It has zero third-party dependencies and is licensed under the MIT License.
 
 ## 下载
 
-编译好的 APK（`SimpleLauncher-v1.9.apk`，armeabi-v7a / x86）可在 [Releases](https://github.com/mojed123/SimpleLauncher/releases) 页面下载。安装后需在系统弹出的选择框里选择「简易桌面」并点「始终」，将其设为默认主屏幕。
+编译好的 APK 可在 [Releases](https://github.com/mojed123/SimpleLauncher/releases) 页面下载（最新版 v1.10，armeabi-v7a / x86）。安装后需在系统弹出的选择框里选择「简易桌面」并点「始终」，将其设为默认主屏幕。
+
+> v1.10 起内置「检测更新」：可在设置页或网页后台检查 GitHub 新版本，并选择直连或镜像源下载安装。
 
 ---
 
@@ -19,7 +21,7 @@
 - 应用网格展示所有已安装应用，点击即可打开
 - 顶部常驻显示访问地址（本机 + 局域网 IP），窄屏（240dp）自动换行适配
 - 快捷按钮：设置、usb 网络、重启、关机
-- 设置页提供：设为默认主屏幕、获取 Root 权限、关于软件、网页证书
+- 设置页提供：设为默认主屏幕、获取 Root 权限、关于软件、网页证书、检测更新（含镜像源切换）
 
 ### 内置 Web 控制台
 
@@ -27,7 +29,7 @@
 
 | 标签 | 能力 |
 | --- | --- |
-| 设备信息 | 电量、网络与 WiFi 状态、4G 信号、IMEI、运营商、网络制式、移动数据开关、飞行模式自动关闭、无线 ADB、USB 网络共享、关于本网页 / 证书更新 |
+| 设备信息 | 电量、网络与 WiFi 状态、4G 信号、IMEI、运营商、网络制式、移动数据开关、飞行模式自动关闭、无线 ADB、USB 网络共享、关于本网页 / 证书更新、软件更新（检测更新 / 镜像源） |
 | WiFi | 热点（AP）与客户端（STA）模式切换、扫描并连接 WiFi、已保存网络、自动连接与掉线重连（看门狗） |
 | 投屏 | 网页实时查看屏幕、模拟点击/滑动、返回/主页/后台/电源键 |
 | 应用 | 已安装应用网格，点击远程启动 |
@@ -51,6 +53,18 @@
 - 自动连接指定 WiFi（先写配置后连接 + 看门狗 30 秒巡检掉线重连）
 - WiFi 断线回退开启热点
 - 自动开启无线 ADB
+
+### 软件更新与镜像源（v1.10 起）
+
+- **检测更新**：比较当前 `versionName` 与 GitHub 最新 Release 的 tag（按数字段比较，`1.10 > 1.9`）
+  - 优先请求 GitHub Releases API（直连 `api.github.com`，或「镜像前缀 + API 地址」）
+  - API 全部失败（限流 403 / DNS 不通）时，退回直连 `releases/latest` 的 302 `Location` 解析最新 tag
+- **镜像源**：可选 `自动（直连优先，失败自动换镜像）`、`仅直连 GitHub`、内置镜像 `gh-proxy.com` / `ghfile.geekertao.top`、或自定义镜像前缀
+  - 检查与下载均按「选中的源 → 其它源依次兜底」尝试；镜像规则为 `镜像前缀 + 原始 GitHub 地址`
+  - 网页后台「设备信息 → 软件更新」与桌面「设置 → 检测更新」共享同一份更新源配置
+- **下载校验**：校验 ZIP 头、包名（`com.simple.launcher`）与 `versionName` 必须等于最新 tag，校验不过自动丢弃并换下一个源
+- **安装**：有 Root 时 `su -c pm install -r` 静默安装（更新自身进程会被系统重启）；无 Root 或静默失败时通过内置 `ApkContentProvider` 只读授权调起系统安装界面
+- APK 下载与安装包缓存仅保存在应用私有 `cache/update/` 目录，新版本下载前会清理旧包
 
 ### 兼容性与机型适配
 
@@ -122,6 +136,12 @@ keyPassword=your-key-password
 
 `storeFile` 相对项目根目录解析，也可写绝对路径。**没有该文件时 Release 构建使用 debug 签名**，可直接安装试跑，但不能用于正式升级分发。
 
+### 发版约定（应用内更新依赖）
+
+1. 修改 `app/build.gradle` 的 `versionName`（如 `1.11`）并递增 `versionCode`；
+2. 打 tag `v<versionName>` 创建 GitHub Release，附件名保持 `SimpleLauncher-v<tag>.apk`（如 `SimpleLauncher-v1.11.apk`）；
+3. 应用内检测更新读取最新 Release 的 `tag_name` 与该 APK 附件。若附件缺失仍会按 `releases/download/<tag>/SimpleLauncher-<tag>.apk` 拼接下载地址，因此请保持附件命名一致。
+
 生成自己的密钥库：
 
 ```bash
@@ -149,6 +169,8 @@ SimpleLauncher/
 │       │   ├── BootTasks.java                # 开机自动化编排
 │       │   ├── ControlUtils.java             # Root / WiFi / 系统控制工具
 │       │   ├── WifiAutoConnectManager.java   # WiFi 自动连接与看门狗
+│       │   ├── UpdateManager.java            # 检测更新 / 镜像源下载 / 安装校验
+│       │   ├── ApkContentProvider.java       # 更新包只读 ContentProvider（无 Root 安装用）
 │       │   ├── SmsReceiver.java              # 短信接收
 │       │   ├── SmsForwarder.java             # 多渠道转发 / 远程命令
 │       │   ├── CertificateManager.java       # 内置 CA 与证书更新

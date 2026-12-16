@@ -2,6 +2,7 @@ package com.simple.launcher;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.pm.PackageManager;
@@ -12,13 +13,15 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
 
 /**
- * 桌面设置（从桌面顶部「设置」按钮进入），只做四件事：
+ * 桌面设置（从桌面顶部「设置」按钮进入），共五项：
  *   1 主屏幕权限  2 获取 Root 权限  3 关于软件  4 网页证书（桌面本体集成的最新 CA 根证书）
+ *   5 检测更新（GitHub Releases + 镜像源选择，支持静默安装/调起系统安装）
  * 与系统设置、网页后台的功能互不重叠。
  */
 public class SettingsActivity extends Activity {
@@ -27,6 +30,7 @@ public class SettingsActivity extends Activity {
     private TextView homeStatus;
     private TextView rootStatus;
     private TextView certStatus;
+    private TextView updateStatus;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -67,9 +71,18 @@ public class SettingsActivity extends Activity {
                 }, s4);
         certStatus = s4[0];
 
+        TextView[] s5 = new TextView[1];
+        addCard("5  检测更新", "从 GitHub Releases 检查新版本，支持直连或镜像加速下载，校验后安装",
+                "检测更新",
+                new View.OnClickListener() {
+                    @Override public void onClick(View v) { checkUpdate(); }
+                }, s5);
+        updateStatus = s5[0];
+
         refreshHome();
         refreshRoot();
         refreshCert();
+        refreshUpdateStatus();
         // 确保即使从设置直接进来，证书也已安装为全局 HTTPS 信任库
         CertificateManager.installDefault(getApplicationContext());
     }
@@ -78,6 +91,7 @@ public class SettingsActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshHome();
+        refreshUpdateStatus();
     }
 
     private LinearLayout addCard(String title, String desc, String buttonText,
@@ -257,11 +271,7 @@ public class SettingsActivity extends Activity {
     // ---------------- 3 关于软件 ----------------
 
     private void showAbout() {
-        String version = "1.0";
-        try {
-            version = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
-        } catch (Exception ignored) {
-        }
+        String version = UpdateManager.getCurrentVersion(this);
         String msg = "简易桌面 v" + version + "\n"
                 + "包名：com.simple.launcher\n\n"
                 + "内置后台地址：\n" + NetworkUtils.getAccessUrls(getApplicationContext()) + "\n\n"
@@ -330,6 +340,181 @@ public class SettingsActivity extends Activity {
                 });
             }
         }, "cert-test").start();
+    }
+
+    // ---------------- 5 检测更新 ----------------
+
+    private void refreshUpdateStatus() {
+        if (updateStatus == null) return;
+        if (UpdateManager.isBusy()) {
+            updateStatus.setText(UpdateManager.getStatusMessage());
+        } else {
+            updateStatus.setText("当前 v" + UpdateManager.getCurrentVersion(this)
+                    + " · 更新源：" + UpdateManager.getMirrorLabel(this));
+        }
+    }
+
+    private void checkUpdate() {
+        if (UpdateManager.isBusy()) {
+            toast("更新任务进行中，请稍候");
+            return;
+        }
+        updateStatus.setText("正在检测更新…");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                final UpdateManager.Info info = UpdateManager.check(SettingsActivity.this);
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        refreshUpdateStatus();
+                        if (isFinishing()) return;
+                        showUpdateResult(info);
+                    }
+                });
+            }
+        }, "update-check").start();
+    }
+
+    private void showUpdateResult(final UpdateManager.Info info) {
+        AlertDialog.Builder b = new AlertDialog.Builder(this);
+        if (!info.ok) {
+            b.setTitle("检测更新失败").setMessage(info.error)
+                    .setPositiveButton("重试", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) { checkUpdate(); }
+                    })
+                    .setNeutralButton("切换更新源", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) { showMirrorDialog(); }
+                    })
+                    .setNegativeButton("关闭", null).show();
+            return;
+        }
+        if (info.hasUpdate) {
+            StringBuilder msg = new StringBuilder();
+            msg.append("当前版本：v").append(info.currentVersion).append("\n");
+            msg.append("最新版本：v").append(info.latestVersion).append("\n");
+            msg.append("更新来源：").append(info.source).append("\n");
+            if (info.assetName != null && !info.assetName.isEmpty()) {
+                msg.append("安装包：").append(info.assetName);
+                if (info.assetSize > 0) {
+                    msg.append(String.format("（%.1f KB）", info.assetSize / 1024.0));
+                }
+                msg.append("\n");
+            }
+            if (info.notes != null && !info.notes.isEmpty()) {
+                msg.append("\n更新说明：\n").append(info.notes);
+            }
+            b.setTitle("发现新版本 v" + info.latestVersion)
+                    .setMessage(msg.toString())
+                    .setPositiveButton("下载并安装", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) { startUpdateInstall(); }
+                    })
+                    .setNeutralButton("切换更新源", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) { showMirrorDialog(); }
+                    })
+                    .setNegativeButton("关闭", null).show();
+        } else {
+            b.setTitle("已是最新版本")
+                    .setMessage("当前版本：v" + info.currentVersion
+                            + "\n最新版本：v" + info.latestVersion
+                            + "\n更新来源：" + info.source)
+                    .setPositiveButton("关闭", null)
+                    .setNeutralButton("切换更新源", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) { showMirrorDialog(); }
+                    }).show();
+        }
+    }
+
+    private void showMirrorDialog() {
+        final String[][] opts = UpdateManager.options();
+        String[] labels = new String[opts.length];
+        String cur = UpdateManager.getMirrorId(this);
+        int checked = 0;
+        for (int i = 0; i < opts.length; i++) {
+            labels[i] = opts[i][1];
+            if (opts[i][0].equals(cur)) checked = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("更新源 / 镜像源")
+                .setSingleChoiceItems(labels, checked, new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface dlg, int which) {
+                        String id = opts[which][0];
+                        if (UpdateManager.MIRROR_CUSTOM.equals(id)) {
+                            dlg.dismiss();
+                            showCustomMirrorDialog();
+                            return;
+                        }
+                        UpdateManager.setMirror(SettingsActivity.this, id);
+                        refreshUpdateStatus();
+                        toast("已切换更新源：" + UpdateManager.getMirrorLabel(SettingsActivity.this));
+                        dlg.dismiss();
+                    }
+                })
+                .setNegativeButton("关闭", null)
+                .show();
+    }
+
+    private void showCustomMirrorDialog() {
+        final EditText et = new EditText(this);
+        et.setHint("https://gh-proxy.com/");
+        et.setText(UpdateManager.getCustomPrefix(this));
+        new AlertDialog.Builder(this)
+                .setTitle("自定义镜像前缀")
+                .setMessage("把完整 GitHub 地址拼在这个前缀后面，需以 http:// 或 https:// 开头")
+                .setView(et)
+                .setPositiveButton("保存", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        boolean ok = UpdateManager.setCustomPrefix(SettingsActivity.this, et.getText().toString());
+                        if (!ok) {
+                            toast("地址无效，需为 http:// 或 https:// 开头的地址");
+                            return;
+                        }
+                        UpdateManager.setMirror(SettingsActivity.this, UpdateManager.MIRROR_CUSTOM);
+                        refreshUpdateStatus();
+                        toast("已启用自定义镜像");
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void startUpdateInstall() {
+        if (UpdateManager.isBusy()) {
+            toast("更新任务进行中，请稍候");
+            return;
+        }
+        updateStatus.setText("准备下载更新…");
+        toast("开始下载更新，请保持设备联网");
+        final Context app = getApplicationContext();
+        new Thread(new Runnable() {
+            @Override public void run() {
+                UpdateManager.installBlocking(app, new UpdateManager.ProgressListener() {
+                    @Override public void onProgress(String state, final int percent, final String message) {
+                        runOnUiThread(new Runnable() {
+                            @Override public void run() {
+                                if (updateStatus != null) {
+                                    updateStatus.setText(message + (percent >= 0 ? " " + percent + "%" : ""));
+                                }
+                            }
+                        });
+                    }
+                });
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        String st = UpdateManager.getState();
+                        String msg = UpdateManager.getStatusMessage();
+                        if ("error".equals(st)) {
+                            if (!isFinishing()) {
+                                new AlertDialog.Builder(SettingsActivity.this)
+                                        .setTitle("更新失败").setMessage(msg)
+                                        .setPositiveButton("关闭", null).show();
+                            }
+                        } else {
+                            toast(msg);
+                        }
+                        refreshUpdateStatus();
+                    }
+                });
+            }
+        }, "update-install").start();
     }
 
     private int dp(int v) {

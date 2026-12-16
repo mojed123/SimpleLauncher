@@ -72,7 +72,7 @@
             </intent-filter>
         </activity>
 
-        <!-- 桌面设置：主屏幕权限 / 获取 Root 权限 / 关于软件 / 网页证书 -->
+        <!-- 桌面设置：主屏幕权限 / 获取 Root 权限 / 关于软件 / 网页证书 / 检测更新 -->
         <activity
             android:name=".SettingsActivity"
             android:exported="false"
@@ -84,6 +84,13 @@
             android:name=".WebServerService"
             android:exported="false"
             android:foregroundServiceType="dataSync" />
+
+        <!-- 更新包只读提供者：无 Root 时向系统安装界面授权读取下载好的 APK -->
+        <provider
+            android:name=".ApkContentProvider"
+            android:authorities="com.simple.launcher.apkupdate"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <!-- 无障碍服务：无 root 时关闭飞行模式（Android 7+） -->
         <service
