@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 兼容 Android 4.4（API 19）到最新版本：基于 DeviceDefault.Light，手动隐藏标题栏 -->
+    <style name="AppTheme" parent="android:Theme.DeviceDefault.Light">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:statusBarColor">@color/header_bg</item>
+    </style>
+</resources>

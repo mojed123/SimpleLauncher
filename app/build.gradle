@@ -1,0 +1,70 @@
+plugins {
+    id 'com.android.application'
+}
+
+// ---------------------------------------------------------------------------
+// 发布签名：从项目根目录的 keystore.properties 读取（该文件与密钥库均不提交到版本库）。
+// 未配置 keystore.properties 时，release 构建自动回退为 debug 签名，
+// 方便任何人克隆后直接编译试跑；正式分发请自行生成密钥库并配置签名。
+// ---------------------------------------------------------------------------
+def keystorePropertiesFile = rootProject.file('keystore.properties')
+def keystoreProperties = new Properties()
+def hasReleaseKeystore = keystorePropertiesFile.exists()
+if (hasReleaseKeystore) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+
+android {
+    namespace 'com.simple.launcher'
+    compileSdk 34
+
+    signingConfigs {
+        if (hasReleaseKeystore) {
+            release {
+                storeFile rootProject.file(keystoreProperties['storeFile'])
+                storePassword keystoreProperties['storePassword']
+                keyAlias keystoreProperties['keyAlias']
+                keyPassword keystoreProperties['keyPassword']
+            }
+        }
+    }
+
+    defaultConfig {
+        applicationId "com.simple.launcher"
+        // 最低支持 Android 4.4.4（API 19），向上兼容到 Android 16（API 36）及更新版本
+        minSdk 19
+        targetSdk 34
+        versionCode 1
+        versionName "1.0"
+
+        // 仅打包 32 位 ABI（armeabi-v7a / x86）
+        ndk {
+            abiFilters 'armeabi-v7a', 'x86'
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig hasReleaseKeystore ? signingConfigs.release : signingConfigs.debug
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}
+
+// 本工程不依赖任何第三方库，全部使用系统 API 实现（含内置迷你 HTTP 服务器）
+dependencies {
+}

@@ -1,0 +1,24 @@
+# Gradle / Android Studio
+*.iml
+.gradle/
+build/
+.idea/
+local.properties
+/captures
+.externalNativeBuild
+.cxx
+.DS_Store
+
+# 签名与密钥（绝不提交）
+*.jks
+*.keystore
+keystore.properties
+
+# 构建产物
+*.apk
+*.aab
+*.ap_
+*.dex
+
+# 内部资料
+AI提示词*.md

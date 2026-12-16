@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">简易桌面</string>
+    <string name="access_hint">Web 控制台地址见顶部</string>
+    <string name="notif_channel">Web 服务</string>
+    <string name="notif_title">简易桌面 Web 服务运行中</string>
+    <string name="notif_text">点此查看访问地址</string>
+    <string name="accessibility_desc">用于在无 root 时自动关闭飞行模式（点击系统快捷设置里的飞行模式开关）。</string>
+</resources>

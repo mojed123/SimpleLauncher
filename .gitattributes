@@ -1,0 +1,12 @@
+# 文本统一使用 LF，Windows 脚本保持 CRLF
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+
+# 二进制文件
+*.png binary
+*.webp binary
+*.jpg binary
+*.jpeg binary
+*.jar binary
+*.apk binary

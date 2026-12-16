@@ -1,0 +1,133 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- 网络：Web 服务器监听 0.0.0.0，本机与局域网/WiFi 均能访问 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+
+    <!-- WiFi 开关 / 连接 / 扫描 / 热点 -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+
+    <!-- 读取设备信息：IMEI / 信号强度 / 运营商（4G 随身 WiFi 场景） -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+
+    <!-- 短信转发：接收并读取短信 -->
+    <uses-permission android:name="android.permission.RECEIVE_SMS" />
+    <uses-permission android:name="android.permission.READ_SMS" />
+
+    <!-- 短信转发到手机号 / 界面直接发短信 -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+
+    <!-- 开机自启：开机后检测 USB 网络，无则自动开热点 -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- WiFi 扫描在 Android 6.0+ / 8.1+ 需要定位权限 -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <!-- 前台服务，保证 Web 服务持续运行 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+
+    <!-- Android 13+ 通知权限（可选，未授权也不影响服务运行） -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- 作为桌面启动器，需要枚举可启动应用 -->
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <application
+        android:allowBackup="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/AppTheme">
+
+        <!-- 桌面启动器：HOME 类别使其可被设为默认桌面 -->
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:clearTaskOnLaunch="true"
+            android:stateNotNeeded="true"
+            android:theme="@style/AppTheme">
+            <!-- 作为桌面启动器（可被设为默认桌面） -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.HOME" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <!-- 同时作为普通应用出现在系统应用列表/桌面图标中，否则装完找不到入口 -->
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- 桌面设置：主屏幕权限 / 获取 Root 权限 / 关于软件 / 网页证书 -->
+        <activity
+            android:name=".SettingsActivity"
+            android:exported="false"
+            android:label="桌面设置"
+            android:theme="@style/AppTheme" />
+
+        <!-- 内置 Web 服务器（前台服务） -->
+        <service
+            android:name=".WebServerService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- 无障碍服务：无 root 时关闭飞行模式（Android 7+） -->
+        <service
+            android:name=".AirplaneAccessibilityService"
+            android:exported="false"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/accessibility_service_config" />
+        </service>
+
+        <!-- 开机自启：检测 USB 网络，无则自动开热点 -->
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 飞行模式监听：检测到被开启则自动关闭 -->
+        <receiver
+            android:name=".AirplaneModeReceiver"
+            android:exported="true">
+            <intent-filter>
+                <!-- 系统实际广播的是 AIRPLANE_MODE_CHANGED（之前的 AIRPLANE_MODE 收不到，导致自动关闭失效） -->
+                <action android:name="android.intent.action.AIRPLANE_MODE_CHANGED" />
+                <!-- 部分旧 ROM / 厂商定制仍发旧 action，一并兼容 -->
+                <action android:name="android.intent.action.AIRPLANE_MODE" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 短信接收：监听短信广播并转发 -->
+        <receiver
+            android:name=".SmsReceiver"
+            android:exported="true">
+            <intent-filter android:priority="999">
+                <action android:name="android.provider.Telephony.SMS_RECEIVED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

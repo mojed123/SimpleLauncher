@@ -1,0 +1,212 @@
+# SimpleLauncher · 简易桌面
+
+一个面向老设备与随身 WiFi 设备的轻量 Android 桌面启动器（Launcher），自带 Web 控制台。
+
+**零第三方依赖**：全部用 Android 系统 API 与原生 Java 实现（含一个内置迷你 HTTP 服务器），可运行在 Android 4.4.4（API 19）及以上系统，并向上兼容到 Android 16（API 36）。
+
+> SimpleLauncher is a lightweight Android home screen replacement with a built-in web console, designed for legacy Android 4.4+ devices and portable Wi-Fi routers. It has zero third-party dependencies and is licensed under the MIT License.
+
+---
+
+## 功能特性
+
+### 桌面启动器
+
+- 应用网格展示所有已安装应用，点击即可打开
+- 顶部常驻显示访问地址（本机 + 局域网 IP），窄屏（240dp）自动换行适配
+- 快捷按钮：设置、usb 网络、重启、关机
+- 设置页提供：设为默认主屏幕、获取 Root 权限、关于软件、网页证书
+
+### 内置 Web 控制台
+
+监听 `0.0.0.0:8080`（被占用时自动顺延 8081–8099），同一局域网的任意设备都可通过浏览器访问。
+
+| 标签 | 能力 |
+| --- | --- |
+| 设备信息 | 电量、网络与 WiFi 状态、4G 信号、IMEI、运营商、网络制式、移动数据开关、飞行模式自动关闭、无线 ADB、USB 网络共享、关于本网页 / 证书更新 |
+| WiFi | 热点（AP）与客户端（STA）模式切换、扫描并连接 WiFi、已保存网络、自动连接与掉线重连（看门狗） |
+| 投屏 | 网页实时查看屏幕、模拟点击/滑动、返回/主页/后台/电源键 |
+| 应用 | 已安装应用网格，点击远程启动 |
+| 短信 | 短信记录、网页发送短信、短信转发到多种渠道、本机号码隐藏、来信号码脱敏、短信命令远控 |
+
+#### 短信转发渠道
+
+`Bark`、`自定义 Webhook`、`钉钉机器人`、`企业微信机器人`、`邮箱 SMTP`、`短信转发`、`Server酱`、`Telegram Bot`。
+
+- 钉钉 / 企业微信支持直接粘贴完整 Webhook 地址（自动提取 key/token）
+- 邮箱支持 465/994 隐式 SSL，以及 25/587 自动 STARTTLS 升级；内置兼容老系统的 TLS 1.2 套接字工厂
+- 「测试推送」会直接显示服务器返回的失败原因，方便排查
+
+#### 开机自动化
+
+开机后延迟执行，由 `BootTasks` 统一编排（均可单独开关，按设备能力自动跳过不支持的项）：
+
+- 自动关闭飞行模式
+- 自动 / 手动关闭移动数据（防止抢网）
+- 自动切换 SIM 卡、USB 网络共享（RNDIS）
+- 自动连接指定 WiFi（先写配置后连接 + 看门狗 30 秒巡检掉线重连）
+- WiFi 断线回退开启热点
+- 自动开启无线 ADB
+
+### 兼容性与机型适配
+
+- `minSdk 19`（Android 4.4.4），`targetSdk 34`，兼容至 Android 16
+- 32 位 ABI：`armeabi-v7a`、`x86`
+- 内置 `DeviceProfile` 自动识别设备类型：高通 msm8916 纸盒系 / JZ01 / SP970 / 其它
+  - 匹配到特定机型时启用对应的网络模式、SIM 切卡、WiFi 抢占处理等适配逻辑
+  - 普通 Android 设备可直接作为桌面启动器使用，机型专属功能自动跳过
+- 部分进阶功能需要 Root（Magisk）或系统特权权限，未授权时相关入口会提示而不会影响其它功能
+
+---
+
+## 权限说明
+
+| 权限 | 用途 |
+| --- | --- |
+| `INTERNET`、`ACCESS_NETWORK_STATE`、`ACCESS_WIFI_STATE`、`CHANGE_WIFI_STATE`、`CHANGE_NETWORK_STATE` | 内置 Web 控制台、WiFi 开关与连接管理 |
+| `READ_PHONE_STATE` | 读取 IMEI、信号强度、运营商信息 |
+| `RECEIVE_SMS`、`READ_SMS`、`SEND_SMS` | 短信转发、网页发送短信、短信命令 |
+| `RECEIVE_BOOT_COMPLETED` | 开机自动化任务 |
+| `ACCESS_FINE_LOCATION`、`ACCESS_COARSE_LOCATION` | Android 6.0+ 扫描 WiFi 所需 |
+| `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_DATA_SYNC`、`POST_NOTIFICATIONS` | 保持 Web 服务常驻运行（Android 13+ 通知权限可选） |
+| `QUERY_ALL_PACKAGES` | 列出并启动已安装应用 |
+| 无障碍服务（可选） | 无 Root 时自动关闭系统飞行模式 |
+| Root（可选） | 网络模式、SIM 切卡、无线 ADB 等机型专属能力 |
+
+---
+
+## 构建
+
+### 环境要求
+
+- JDK 17
+- Android SDK Platform 34（`compileSdk 34`）
+- Gradle 8.7（仓库自带 wrapper，首次使用需联网下载）
+
+### 步骤
+
+```bash
+# 1. 克隆仓库
+git clone https://github.com/<your-name>/SimpleLauncher.git
+cd SimpleLauncher
+
+# 2. 指定 Android SDK 路径（Android Studio 打开项目会自动生成 local.properties）
+#    命令行示例（Windows）：
+#    echo sdk.dir=C:\\Users\\<you>\\AppData\\Local\\Android\\Sdk > local.properties
+#    或 echo sdk.dir=/home/<you>/Android/Sdk > local.properties
+
+# 3. 编译 Release（无签名配置时自动回退 debug 签名）
+./gradlew assembleRelease
+# Windows: gradlew.bat assembleRelease
+```
+
+产物位置：`app/build/outputs/apk/release/app-release.apk`
+
+也可以用 Android Studio 直接 `File → Open` 本项目目录，等待 Gradle 同步后 `Build → Build APK(s)`。
+
+### 发布签名配置
+
+签名信息从项目根目录的 `keystore.properties` 读取（已在 `.gitignore` 中忽略，**不要提交**）。
+参考 `keystore.properties.example` 创建：
+
+```properties
+storeFile=release.keystore
+storePassword=your-store-password
+keyAlias=your-key-alias
+keyPassword=your-key-password
+```
+
+`storeFile` 相对项目根目录解析，也可写绝对路径。**没有该文件时 Release 构建使用 debug 签名**，可直接安装试跑，但不能用于正式升级分发。
+
+生成自己的密钥库：
+
+```bash
+keytool -genkeypair -v -keystore release.keystore -alias simplelauncher \
+  -keyalg RSA -keysize 2048 -validity 10000
+```
+
+---
+
+## 目录结构
+
+```
+SimpleLauncher/
+├── app/
+│   ├── build.gradle
+│   └── src/main/
+│       ├── AndroidManifest.xml
+│       ├── assets/cacert.pem          # Mozilla CA 根证书包
+│       ├── java/com/simple/launcher/
+│       │   ├── MainActivity.java             # 桌面主界面
+│       │   ├── SettingsActivity.java         # 桌面设置页
+│       │   ├── HttpServer.java               # 内置 HTTP 服务器 + Web 控制台页面
+│       │   ├── WebServerService.java         # 前台服务（常驻）
+│       │   ├── BootReceiver.java             # 开机广播入口
+│       │   ├── BootTasks.java                # 开机自动化编排
+│       │   ├── ControlUtils.java             # Root / WiFi / 系统控制工具
+│       │   ├── WifiAutoConnectManager.java   # WiFi 自动连接与看门狗
+│       │   ├── SmsReceiver.java              # 短信接收
+│       │   ├── SmsForwarder.java             # 多渠道转发 / 远程命令
+│       │   ├── CertificateManager.java       # 内置 CA 与证书更新
+│       │   ├── ScreenCastManager.java        # 网页投屏与触控
+│       │   ├── DeviceProfile.java            # 机型识别
+│       │   ├── NetworkModeManager.java       # 网络模式（机型适配）
+│       │   ├── SimCardUtils.java             # SIM 切卡（机型适配）
+│       │   ├── UsbTetherManager.java         # USB 网络共享
+│       │   ├── AirplaneModeReceiver.java     # 飞行模式自动关闭
+│       │   ├── AirplaneAccessibilityService.java
+│       │   ├── DeviceInfoUtils.java          # 设备信息采集
+│       │   ├── NetworkUtils.java             # 网络 / IP 工具
+│       │   └── AppInfo.java
+│       └── res/                              # 布局、图标、字符串
+├── gradle/wrapper/
+├── keystore.properties.example
+├── build.gradle
+├── settings.gradle
+├── LICENSE
+└── THIRD_PARTY_NOTICES.md
+```
+
+---
+
+## 使用与安全说明
+
+- **Web 控制台没有登录鉴权**，默认监听 `0.0.0.0:8080`。请仅在可信局域网内使用，**不要将端口映射到公网**，也不要部署在不受信任的网络中。
+- 应用**不包含任何统计、遥测或云端上报**；配置、短信记录均只保存在本机应用私有目录（SharedPreferences）。
+- 开启短信转发后，短信内容会被发送到你在配置中填写的第三方渠道（钉钉、企业微信、Telegram、SMTP 等），请自行评估这些渠道的隐私与安全风险。
+- 网络模式、SIM 切卡、Root 相关能力依赖特定机型的系统接口或 Root 权限，不同设备/固件上可能不可用；使用 Root 功能产生的任何后果由使用者自行承担。
+- **请仅在你拥有或已获明确授权的设备上使用短信转发、远程控制等功能，并遵守当地法律法规；严禁用于侵犯他人隐私或未经授权的监控。**
+- 本项目与任何设备厂商无关，不包含、不分发任何厂商的闭源固件或应用。
+
+### 远程启动限制
+
+Android 10 及以上系统限制后台启动 Activity：当桌面处于前台时，Web 端点击启动应用可正常生效；若设备停留在其它应用界面，启动可能被系统拦截并返回提示（系统安全策略，非 Bug）。
+
+### 资源占用
+
+- 端口 8080 被占用时自动尝试 8081–8099，实际端口以顶部显示与通知为准
+- 32 位包无法安装到仅支持 64 位的设备（如 Pixel 7 及之后机型）；如有需要可在 `app/build.gradle` 的 `abiFilters` 中增加 `arm64-v8a` 重新编译
+
+## 安装与设为默认桌面
+
+1. 将 APK 安装到设备；
+2. 打开「设置 → 应用 → 默认应用 → 主屏幕应用」选择「简易桌面」，或在按 HOME 键后弹出的选择框中选择「简易桌面」→「始终」；
+3. 桌面顶部会显示访问地址，例如 `本机访问: http://127.0.0.1:8080 | 192.168.1.5:8080`，用浏览器打开即可进入 Web 控制台。
+
+> 首次运行 Android 13+ 设备会请求通知权限，允许与否都不影响功能（仅影响状态栏常驻通知显示）。
+
+## 第三方组件
+
+- `app/src/main/assets/cacert.pem`：Mozilla CA 根证书包（经 [curl.se caextract](https://curl.se/docs/caextract.html) 导出），按 MPL-2.0 许可分发，详见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+## 参与贡献
+
+欢迎提交 Issue 和 Pull Request。提交前请确认：
+
+1. 不包含任何密钥、签名文件、个人配置或真实设备隐私数据；
+2. 只改动与问题相关的范围，并说明是否经过真机验证；
+3. 新功能不引入第三方依赖。
+
+## 开源许可
+
+本项目基于 [MIT License](LICENSE) 开源。
