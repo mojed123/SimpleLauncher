@@ -691,7 +691,10 @@ public class HttpServer implements Runnable {
         sb.append("\"kernel\":\"").append(escapeJson(DeviceInfoUtils.getKernelVersion())).append("\",");
         sb.append("\"manufacturer\":\"").append(escapeJson(Build.MANUFACTURER)).append("\",");
         sb.append("\"model\":\"").append(escapeJson(Build.MODEL)).append("\",");
-        sb.append("\"android\":\"").append(escapeJson(Build.VERSION.RELEASE)).append("\"");
+        sb.append("\"android\":\"").append(escapeJson(Build.VERSION.RELEASE)).append("\",");
+        DeviceInfoUtils.VolteInfo vi = DeviceInfoUtils.getVolteInfo(context);
+        sb.append("\"volte\":\"").append(escapeJson(vi.status)).append("\",");
+        sb.append("\"volteDetail\":\"").append(escapeJson(vi.detail)).append("\"");
         sb.append("}");
         return sb.toString();
     }
@@ -1320,6 +1323,7 @@ public class HttpServer implements Runnable {
                 + "try{var d=await (await fetch('/device')).json();"
                 + "var sig=(d.signalDbm===null)?'无信号':(d.signalDbm+' dBm · '+sigBar(d.signalLevel));"
                 + "var h=cell('信号强度',sig)+cell('网络制式',d.networkType)+cell('运营商',d.operator)"
+                + "+cell('VoLTE',d.volte||'未知')"
                 + "+cell('IMEI',d.imei)+cell('WiFi SSID',d.ssid)+cell('MAC 地址',d.mac)"
                 + "+cell('设备型号',d.model)+cell('Android 版本',d.android)"
                 + "+cell('Root 权限',d.root?'已获取':'未获取')+cell('Magisk 版本',d.magisk)"
@@ -1328,7 +1332,8 @@ public class HttpServer implements Runnable {
                 + "document.getElementById('deviceInfo').innerHTML=h;"
                 + "var about=cell('基带版本',d.baseband)+cell('设备型号',d.model)+cell('厂商',d.manufacturer)"
                 + "+cell('硬件平台',d.hardware)+cell('内核版本',d.kernel)+cell('Android 版本',d.android)"
-                + "+cell('设备类别（APK 识别）',d.deviceLabel||'未知');"
+                + "+cell('设备类别（APK 识别）',d.deviceLabel||'未知')"
+                + "+cell('VoLTE 检测',(d.volte||'未知')+'（'+(d.volteDetail||'')+'）');"
                 + "document.getElementById('aboutInfo').innerHTML=about;"
                 + "setSw(document.getElementById('wifiSw'),d.wifiEnabled);"
                 + "setSw(document.getElementById('dataSw'),d.dataEnabled);"

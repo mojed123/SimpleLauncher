@@ -163,8 +163,12 @@ public final class DeviceProfile {
         }
     }
 
-    /** 读系统属性：优先反射 SystemProperties.get（普通应用可读），兜底 /system/build.prop。 */
-    private static String getProp(String key) {
+    /**
+     * 读系统属性：优先反射 SystemProperties.get（普通应用可读），兜底读 /system/build.prop。
+     * 兜底解析时同名属性以文件中最后一处为准（后定义覆盖前面，与 init 行为一致），
+     * 兼容 `key = value` 带空格写法；注释行跳过。
+     */
+    static String getProp(String key) {
         try {
             Class<?> cls = Class.forName("android.os.SystemProperties");
             Method get = cls.getMethod("get", String.class);
@@ -173,12 +177,19 @@ public final class DeviceProfile {
         } catch (Throwable ignored) {
         }
         BufferedReader br = null;
+        String found = null;
         try {
             br = new BufferedReader(new FileReader("/system/build.prop"));
             String line;
-            String prefix = key + "=";
+            String target = key.trim();
             while ((line = br.readLine()) != null) {
-                if (line.startsWith(prefix)) return line.substring(prefix.length()).trim();
+                String t = line.trim();
+                if (t.length() == 0 || t.startsWith("#")) continue;
+                int eq = t.indexOf('=');
+                if (eq <= 0) continue;
+                if (t.substring(0, eq).trim().equals(target)) {
+                    found = t.substring(eq + 1).trim();
+                }
             }
         } catch (Exception ignored) {
         } finally {
@@ -189,6 +200,6 @@ public final class DeviceProfile {
                 }
             }
         }
-        return "";
+        return found != null ? found : "";
     }
 }

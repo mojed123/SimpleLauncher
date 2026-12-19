@@ -1,6 +1,7 @@
 package com.simple.launcher;
 
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.os.Build;
 import android.telephony.CellInfo;
 import android.telephony.CellInfoGsm;
@@ -12,10 +13,12 @@ import android.telephony.CellSignalStrengthWcdma;
 import android.telephony.TelephonyManager;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.FileReader;
 import java.net.NetworkInterface;
 import java.util.Collections;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 设备信息读取：4G/3G 信号强度、IMEI、SIM 运营商、网络制式、MAC 地址。
@@ -174,6 +177,102 @@ public class DeviceInfoUtils {
         } catch (Exception e) {
             return "未知";
         }
+    }
+
+    // ---------------- VoLTE / IMS ----------------
+
+    /** 常见 IMS / VoLTE 实现包（高通 / MTK / 三星 / 华为等平台）。 */
+    private static final String[] IMS_PACKAGES = {
+            "com.android.ims", "com.qualcomm.ims", "org.codeaurora.ims",
+            "com.qualcomm.qti.ims", "com.qti.ims", "com.mediatek.ims",
+            "com.sec.imsservice", "com.samsung.android.ims", "com.huawei.ims"
+    };
+
+    /** 常见 IMS 用户态库（固件带 IMS 实现时一般会有其中之一）。 */
+    private static final String[] IMS_LIBS = {
+            "/system/lib/libims.so", "/system/lib/libqmi_ims.so",
+            "/system/lib/libims_rtp_daemon.so", "/system/vendor/lib/libims.so",
+            "/vendor/lib/libims.so", "/vendor/lib64/libims.so"
+    };
+
+    /** VoLTE 检测结果：status 给网页/对话框直接显示，detail 为判定依据。 */
+    public static class VolteInfo {
+        public boolean imsEnabled;    // 系统 IMS/VoLTE 属性是否开启
+        public boolean imsComponent;  // 是否检测到 IMS 用户态组件
+        public String status;
+        public String detail;
+    }
+
+    /**
+     * 检测本机 VoLTE 支持情况。
+     *
+     * Android 4.4 没有公开的 VoLTE API（ImsManager 是 API 21+），只能综合两类线索：
+     *   1. 系统属性：高通平台开启 IMS 语音的开关
+     *      （persist.radio.calls.on.ims / persist.radio.jbims /
+     *       persist.dbg.volte_avail_ovr / persist.dbg.ims_volte_enable）；
+     *   2. IMS 用户态组件：常见 IMS 包名，或 libims.so / libqmi_ims.so 等库。
+     * 两者都在才显示「支持（VoLTE 已开启）」；只有属性而找不到组件时如实写
+     * 「仅 IMS 属性开启（未见 IMS 组件）」，避免把只抄了 build.prop 的机器误报为支持。
+     * 该检测只读，不会修改任何属性。
+     */
+    public static VolteInfo getVolteInfo(Context c) {
+        VolteInfo v = new VolteInfo();
+        String calls = DeviceProfile.getProp("persist.radio.calls.on.ims").trim();
+        String jbims = DeviceProfile.getProp("persist.radio.jbims").trim();
+        String dbgVolte = DeviceProfile.getProp("persist.dbg.volte_avail_ovr").trim();
+        String dbgIms = DeviceProfile.getProp("persist.dbg.ims_volte_enable").trim();
+
+        v.imsEnabled = isSwitchOn(calls) || isSwitchOn(jbims)
+                || isSwitchOn(dbgVolte) || isSwitchOn(dbgIms);
+        v.imsComponent = hasImsComponent(c);
+
+        if (v.imsEnabled && v.imsComponent) {
+            v.status = "支持（VoLTE 已开启）";
+        } else if (v.imsEnabled) {
+            v.status = "仅 IMS 属性开启（未见 IMS 组件）";
+        } else if (v.imsComponent) {
+            v.status = "支持（VoLTE 未开启）";
+        } else {
+            v.status = "不支持（未检测到 IMS）";
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append("calls.on.ims=").append(calls.isEmpty() ? "空" : calls);
+        if (!jbims.isEmpty()) sb.append(" · jbims=").append(jbims);
+        if (!dbgVolte.isEmpty()) sb.append(" · volte_avail_ovr=").append(dbgVolte);
+        if (!dbgIms.isEmpty()) sb.append(" · ims_volte_enable=").append(dbgIms);
+        sb.append(" · IMS组件=").append(v.imsComponent ? "有" : "无");
+        v.detail = sb.toString();
+        return v;
+    }
+
+    private static boolean isSwitchOn(String val) {
+        if (val == null) return false;
+        String s = val.trim().toLowerCase(Locale.US);
+        return "1".equals(s) || "true".equals(s) || "on".equals(s) || "yes".equals(s);
+    }
+
+    private static boolean hasImsComponent(Context c) {
+        if (c != null) {
+            try {
+                PackageManager pm = c.getPackageManager();
+                for (String p : IMS_PACKAGES) {
+                    try {
+                        pm.getPackageInfo(p, 0);
+                        return true;
+                    } catch (Exception ignored) {
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        for (String f : IMS_LIBS) {
+            try {
+                if (new File(f).exists()) return true;
+            } catch (Exception ignored) {
+            }
+        }
+        return false;
     }
 
     // ---------------- MAC 地址 ----------------

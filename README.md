@@ -8,9 +8,10 @@
 
 ## 下载
 
-编译好的 APK 可在 [Releases](https://github.com/mojed123/SimpleLauncher/releases) 页面下载（最新版 v1.10，armeabi-v7a / x86）。安装后需在系统弹出的选择框里选择「简易桌面」并点「始终」，将其设为默认主屏幕。
+编译好的 APK 可在 [Releases](https://github.com/mojed123/SimpleLauncher/releases) 页面下载（最新版 v1.11，armeabi-v7a / x86）。安装后需在系统弹出的选择框里选择「简易桌面」并点「始终」，将其设为默认主屏幕。
 
 > v1.10 起内置「检测更新」：可在设置页或网页后台检查 GitHub 新版本，并选择直连或镜像源下载安装。
+> v1.11 起设备信息新增「VoLTE 支持检测」：只读判断本机 IMS/VoLTE 支持情况，设置页「关于软件」同步显示检测依据。
 
 ---
 
@@ -29,7 +30,7 @@
 
 | 标签 | 能力 |
 | --- | --- |
-| 设备信息 | 电量、网络与 WiFi 状态、4G 信号、IMEI、运营商、网络制式、移动数据开关、飞行模式自动关闭、无线 ADB、USB 网络共享、关于本网页 / 证书更新、软件更新（检测更新 / 镜像源） |
+| 设备信息 | 电量、网络与 WiFi 状态、4G 信号、IMEI、运营商、网络制式、VoLTE 检测、移动数据开关、飞行模式自动关闭、无线 ADB、USB 网络共享、关于本网页 / 证书更新、软件更新（检测更新 / 镜像源） |
 | WiFi | 热点（AP）与客户端（STA）模式切换、扫描并连接 WiFi、已保存网络、自动连接与掉线重连（看门狗） |
 | 投屏 | 网页实时查看屏幕、模拟点击/滑动、返回/主页/后台/电源键 |
 | 应用 | 已安装应用网格，点击远程启动 |
@@ -65,6 +66,20 @@
 - **下载校验**：校验 ZIP 头、包名（`com.simple.launcher`）与 `versionName` 必须等于最新 tag，校验不过自动丢弃并换下一个源
 - **安装**：有 Root 时 `su -c pm install -r` 静默安装（更新自身进程会被系统重启）；无 Root 或静默失败时通过内置 `ApkContentProvider` 只读授权调起系统安装界面
 - APK 下载与安装包缓存仅保存在应用私有 `cache/update/` 目录，新版本下载前会清理旧包
+
+### VoLTE 支持检测（v1.11 起）
+
+- 网页「设备信息」展示一行 VoLTE 状态；「关于本机」与桌面「设置 → 关于软件」附完整检测依据
+- 检测**只读**，不会修改任何属性。Android 4.4 没有公开的 VoLTE API（ImsManager 为 API 21+），综合两类线索：
+  - **系统属性**：高通平台开启 IMS 语音的开关 `persist.radio.calls.on.ims`、`persist.radio.jbims`、`persist.dbg.volte_avail_ovr`、`persist.dbg.ims_volte_enable`
+  - **IMS 用户态组件**：常见 IMS 包（`com.android.ims` / `com.qualcomm.ims` / `org.codeaurora.ims` / `com.mediatek.ims` 等）或 `libims.so` / `libqmi_ims.so` 等库
+- 结论：
+  - 属性开 + 有组件 → `支持（VoLTE 已开启）`
+  - 仅属性开（没找到 IMS 组件）→ `仅 IMS 属性开启（未见 IMS 组件）`
+  - 仅组件（属性未开）→ `支持（VoLTE 未开启）`
+  - 都没有 → `不支持（未检测到 IMS）`
+- 读取系统属性优先反射 `SystemProperties`，失败时回退解析 `/system/build.prop`（同名属性以最后一处为准）
+- `/device` JSON 新增 `volte`（结论）与 `volteDetail`（属性值 + 组件有无）
 
 ### 兼容性与机型适配
 
@@ -181,7 +196,7 @@ SimpleLauncher/
 │       │   ├── UsbTetherManager.java         # USB 网络共享
 │       │   ├── AirplaneModeReceiver.java     # 飞行模式自动关闭
 │       │   ├── AirplaneAccessibilityService.java
-│       │   ├── DeviceInfoUtils.java          # 设备信息采集
+│       │   ├── DeviceInfoUtils.java          # 设备信息采集（含 VoLTE 检测）
 │       │   ├── NetworkUtils.java             # 网络 / IP 工具
 │       │   └── AppInfo.java
 │       └── res/                              # 布局、图标、字符串

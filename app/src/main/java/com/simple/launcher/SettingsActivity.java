@@ -272,11 +272,13 @@ public class SettingsActivity extends Activity {
 
     private void showAbout() {
         String version = UpdateManager.getCurrentVersion(this);
+        DeviceInfoUtils.VolteInfo vi = DeviceInfoUtils.getVolteInfo(this);
         String msg = "简易桌面 v" + version + "\n"
                 + "包名：com.simple.launcher\n\n"
                 + "内置后台地址：\n" + NetworkUtils.getAccessUrls(getApplicationContext()) + "\n\n"
                 + "系统：Android " + Build.VERSION.RELEASE + "（API " + Build.VERSION.SDK_INT + "）\n"
-                + "设备：" + Build.MANUFACTURER + " " + Build.MODEL + "\n\n"
+                + "设备：" + Build.MANUFACTURER + " " + Build.MODEL + "\n"
+                + "VoLTE：" + vi.status + "\n（" + vi.detail + "）\n\n"
                 + "内置网页证书：Mozilla CA 根证书包（见第 4 项）";
         new AlertDialog.Builder(this)
                 .setTitle("关于软件")
