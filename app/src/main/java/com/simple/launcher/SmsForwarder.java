@@ -918,6 +918,29 @@ public class SmsForwarder {
         }
     }
 
+    /** 删除早于指定天数（24 小时 × days）的短信记录，返回删除条数。 */
+    public static int deleteRecordsOlderThan(int days) {
+        if (days <= 0) return 0;
+        long cutoff = System.currentTimeMillis() - days * 24L * 3600L * 1000L;
+        int removed = 0;
+        synchronized (records) {
+            for (int i = records.size() - 1; i >= 0; i--) {
+                if (records.get(i).time < cutoff) {
+                    records.remove(i);
+                    removed++;
+                }
+            }
+        }
+        return removed;
+    }
+
+    /** 当前保留的短信记录条数。 */
+    public static int recordCount() {
+        synchronized (records) {
+            return records.size();
+        }
+    }
+
     public static String recordsJson() {
         synchronized (records) {
             StringBuilder sb = new StringBuilder();

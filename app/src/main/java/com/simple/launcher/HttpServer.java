@@ -2,9 +2,12 @@ package com.simple.launcher;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.os.BatteryManager;
 import android.os.Build;
+import android.os.StatFs;
 import android.util.Log;
 
 import java.io.BufferedReader;
@@ -25,11 +28,14 @@ import java.util.List;
  * 监听 0.0.0.0，因此无论通过本机 IP（127.0.0.1）还是连接 WiFi 后的局域网 IP，
  * 都能访问到同一个 Web 控制台。
  *
- * 控制台为四标签页：
- *   1. 设备信息 —— 4G 信号 / IMEI / SSID / MAC / 运营商 / 网络制式
- *   2. WiFi      —— 热点开关、WiFi 模式切换（热点 / WiFi 客户端）、扫描连接
- *   3. 投屏      —— 返回 / 主页 / 后台键 + 右键菜单 + 禁拖拽 + 点击控制（手机兼容）
- *   4. 应用      —— 已安装应用网格，点击启动
+ * 网页后台（LEDE 风格，侧边导航 + 卡片式布局）共五个页面：
+ *   1. 首页      —— 资源仪表盘（信号/CPU/运存/储存/温度/电量） / 联网状态 / IP 地址 / 快捷开关 / SIM 卡 / 网络模式 /
+ *                  无线 ADB / Root / 关于本机 / 证书 / 软件更新 / 系统信息
+ *   2. WiFi 设置 —— 热点开关、WiFi 模式切换（热点 / WiFi 客户端）、扫描连接、USB 共享
+ *   3. 网页投屏  —— 返回 / 主页 / 后台键 + 右键菜单 + 禁拖拽 + 点击控制（手机兼容）
+ *   4. 应用管理  —— 已安装应用网格，点击启动
+ *   5. 短信转发  —— 发送短信、转发渠道配置、短信记录
+ * 页面样式与脚本位于 assets/web/style.css 与 assets/web/app.js。
  */
 public class HttpServer implements Runnable {
 
@@ -134,6 +140,11 @@ public class HttpServer implements Runnable {
                 String pkg = getParam(query, "pkg");
                 body = launchApp(pkg).getBytes("UTF-8");
                 contentType = "text/plain; charset=utf-8";
+            } else if ("/app-icon".equals(path)) {
+                // 应用图标：按包名从 PackageManager 读取真实图标，转 PNG 返回
+                byte[] png = appIconPng(getParam(query, "pkg"));
+                body = png != null ? png : new byte[0];
+                contentType = "image/png";
             } else if ("/info".equals(path)) {
                 body = buildInfoJson().getBytes("UTF-8");
                 contentType = "application/json; charset=utf-8";
@@ -462,6 +473,24 @@ public class HttpServer implements Runnable {
             } else if ("/sms/list".equals(path)) {
                 body = SmsForwarder.recordsJson().getBytes("UTF-8");
                 contentType = "application/json; charset=utf-8";
+            } else if ("/sms/delete".equals(path)) {
+                int days = 0;
+                try {
+                    days = Integer.parseInt(getParam(query, "days"));
+                } catch (Exception ignored) {
+                }
+                if (days != 1 && days != 3 && days != 7 && days != 15 && days != 30) {
+                    body = ("{\"ok\":false,\"msg\":\"仅支持删除 1/3/7/15/30 天前的记录\"}").getBytes("UTF-8");
+                } else {
+                    int removed = SmsForwarder.deleteRecordsOlderThan(days);
+                    int remain = SmsForwarder.recordCount();
+                    String msg = removed > 0
+                            ? ("已删除 " + days + " 天前的 " + removed + " 条短信，剩余 " + remain + " 条")
+                            : (days + " 天前没有需要删除的短信");
+                    body = ("{\"ok\":true,\"deleted\":" + removed + ",\"remain\":" + remain
+                            + ",\"msg\":\"" + escapeJson(msg) + "\"}").getBytes("UTF-8");
+                }
+                contentType = "application/json; charset=utf-8";
             } else if ("/sms/config".equals(path)) {
                 body = ("{\"enabled\":" + SmsForwarder.isEnabled(context)
                         + ",\"channel\":\"" + escapeJson(SmsForwarder.getChannel(context)) + "\""
@@ -547,6 +576,9 @@ public class HttpServer implements Runnable {
                 SmsForwarder.setMaskSender(context, want);
                 body = ("{\"maskSender\":" + SmsForwarder.maskSender(context) + "}").getBytes("UTF-8");
                 contentType = "application/json; charset=utf-8";
+            } else if ("/system/metrics".equals(path)) {
+                body = systemMetricsJson().getBytes("UTF-8");
+                contentType = "application/json; charset=utf-8";
             } else if ("/system/reboot".equals(path)) {
                 body = powerActionJson(true).getBytes("UTF-8");
                 contentType = "application/json; charset=utf-8";
@@ -616,6 +648,36 @@ public class HttpServer implements Runnable {
             }
         });
         return list;
+    }
+
+    /** 读取应用真实图标并转成 PNG（96x96）；读取失败返回 null。 */
+    private byte[] appIconPng(String pkg) {
+        if (pkg == null || pkg.trim().isEmpty()) return null;
+        try {
+            PackageManager pm = context.getPackageManager();
+            android.graphics.drawable.Drawable d = pm.getApplicationIcon(pkg.trim());
+            if (d == null) return null;
+            int size = 96;
+            android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
+                    size, size, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas cv = new android.graphics.Canvas(bmp);
+            d.setBounds(0, 0, size, size);
+            d.draw(cv);
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, bos);
+            bmp.recycle();
+            return bos.toByteArray();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String encodePkg(String pkg) {
+        try {
+            return java.net.URLEncoder.encode(pkg, "UTF-8");
+        } catch (Exception e) {
+            return pkg;
+        }
     }
 
     private String wifiStateJson() {
@@ -819,10 +881,10 @@ public class HttpServer implements Runnable {
     private String buildHtml() {
         // 设备类别由 APK 本体识别（纸盒 410 / JZ09 / 其它），网页端按机型展示
         final String devLabel = DeviceProfile.label(context);
+        final String selfPkg = context.getPackageName();
         StringBuilder cards = new StringBuilder();
         List<ResolveInfo> list = getLaunchableApps();
         int count = 0;
-        final String selfPkg = context.getPackageName();
         for (ResolveInfo ri : list) {
             if (ri == null || ri.activityInfo == null) continue;
             String pkg = ri.activityInfo.packageName;
@@ -831,940 +893,709 @@ public class HttpServer implements Runnable {
             String initial = label.isEmpty() ? "?" : label.substring(0, 1).toUpperCase();
             cards.append("<div class=\"app\" onclick=\"launch('")
                     .append(escapeHtml(pkg)).append("')\">");
-            cards.append("<div class=\"avatar\">").append(escapeHtml(initial)).append("</div>");
+            cards.append("<div class=\"avatar\"><span>").append(escapeHtml(initial)).append("</span>")
+                    .append("<img loading=\"lazy\" alt=\"\" src=\"/app-icon?pkg=").append(encodePkg(pkg))
+                    .append("\" onerror=\"this.parentNode.removeChild(this)\"></div>");
             cards.append("<div class=\"name\" title=\"").append(escapeHtml(label)).append("\">")
                     .append(escapeHtml(label)).append("</div>");
             cards.append("</div>");
             count++;
         }
 
-        StringBuilder info = new StringBuilder();
-        info.append(infoRow("设备型号", Build.MANUFACTURER + " " + Build.MODEL));
-        info.append(infoRow("Android", Build.VERSION.RELEASE + "（API " + Build.VERSION.SDK_INT + "）"));
-        info.append(infoRow("WiFi", NetworkUtils.getWifiSsid(context)));
-        info.append(infoRow("本机地址", "127.0.0.1:" + currentPort));
+        // 首页「IP 地址」卡片内容（构建时读取一次当前地址）
+        StringBuilder ipRows = new StringBuilder();
+        ipRows.append("<div class=\"row\"><b>本机地址</b><span>127.0.0.1:")
+                .append(currentPort).append("</span></div>");
         for (String ip : NetworkUtils.getIpv4Addresses()) {
-            info.append(infoRow("局域网地址", ip + ":" + currentPort));
+            ipRows.append("<div class=\"row\"><b>局域网</b><span>").append(escapeHtml(ip))
+                    .append(":").append(currentPort).append("</span></div>");
+        }
+        ipRows.append("<div class=\"row\"><b>WiFi</b><span>")
+                .append(escapeHtml(NetworkUtils.getWifiSsid(context))).append("</span></div>");
+        ipRows.append("<div class=\"row\"><b>网页端口</b><span>").append(currentPort).append("</span></div>");
+
+        String css = readAsset("web/style.css");
+        String js = readAsset("web/app.js");
+
+        StringBuilder h = new StringBuilder(40000 + js.length());
+        h.append("<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">")
+                .append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\">")
+                .append("<title>简易桌面 · 设备后台</title><style>").append(css).append("</style>")
+                .append("<script>(function(){try{")
+                .append("var t=JSON.parse(localStorage.getItem('sl_theme')||'{}')||{};")
+                .append("var d=document.documentElement,dark=!!t.dark;")
+                .append("if(dark)d.setAttribute('data-theme','dark');")
+                .append("if(t.p){var m=/^#?([0-9a-fA-F]{6})$/.exec(t.p);if(m){")
+                .append("var h=m[1],rgb=parseInt(h.substr(0,2),16)+','+parseInt(h.substr(2,2),16)+','+parseInt(h.substr(4,2),16);")
+                .append("d.style.setProperty('--p',t.p);d.style.setProperty('--p2',t.p2||t.p);")
+                .append("d.style.setProperty('--p-rgb',rgb);")
+                .append("d.style.setProperty('--p-soft','rgba('+rgb+','+(dark?.24:.08)+')');")
+                .append("d.style.setProperty('--p-soft2','rgba('+rgb+','+(dark?.36:.16)+')');")
+                .append("d.style.setProperty('--p-line','rgba('+rgb+','+(dark?.5:.36)+')');")
+                .append("d.style.setProperty('--p-glow','rgba('+rgb+','+(dark?.4:.3)+')');}}")
+                .append("var bg=localStorage.getItem('sl_theme_bg');")
+                .append("if(bg){d.style.setProperty('--user-bg','url(\"'+bg+'\")');d.className+=' bg-image';")
+                .append("var mask=(t.mask==null?45:t.mask)/100;")
+                .append("d.style.setProperty('--bg-shade','rgba('+(dark?'14,17,24':'244,245,250')+','+mask+')');}")
+                .append("}catch(e){}})();</script></head><body>");
+
+        // ---------- 使用声明 ----------
+        h.append("<div class=\"notice-mask\" id=\"noticeMask\"><div class=\"notice-card\">")
+                .append("<h2>使用声明</h2>")
+                .append("<p>本软件以 MIT 许可证开源发布，可免费获取源码、使用、修改与分发；在收费渠道购买前请先确认来源，谨防受骗。</p>")
+                .append("<p>继续使用即表示你已阅读并同意以上声明。</p>")
+                .append("<button class=\"btn\" onclick=\"agreeNotice()\">同意</button></div></div>");
+
+        // ---------- 侧边栏 ----------
+        h.append("<div class=\"layout\"><aside class=\"sidebar\">")
+                .append("<div class=\"brand\"><div class=\"logo\">简</div><div class=\"brand-t\">简易桌面<span>设备后台</span></div></div>")
+                .append("<nav class=\"nav\">")
+                .append("<button class=\"nav-item active\" id=\"tab0\" onclick=\"showTab(0)\">")
+                .append("<svg viewBox=\"0 0 24 24\"><path d=\"M3 10.5 12 3l9 7.5\"/><path d=\"M5 9.5V21h14V9.5\"/></svg><span>首页</span></button>")
+                .append("<div class=\"sub-jumps\" id=\"subJumps\">")
+                .append("<button class=\"pill\" data-sub=\"sub-device\" onclick=\"jumpSec(this,'sub-device')\">设备信息</button>")
+                .append("<button class=\"pill\" data-sub=\"sub-switch\" onclick=\"jumpSec(this,'sub-switch')\">快捷开关</button>")
+                .append("<button class=\"pill\" data-sub=\"sub-sim\" onclick=\"jumpSec(this,'sub-sim')\">SIM 卡</button>")
+                .append("<button class=\"pill\" data-sub=\"sub-net\" onclick=\"jumpSec(this,'sub-net')\">网络模式</button>")
+                .append("<button class=\"pill\" data-sub=\"sub-adb\" onclick=\"jumpSec(this,'sub-adb')\">无线 ADB</button>")
+                .append("<button class=\"pill\" data-sub=\"sub-root\" onclick=\"jumpSec(this,'sub-root')\">Root 权限</button>")
+                .append("<button class=\"pill\" data-sub=\"sub-about\" onclick=\"jumpSec(this,'sub-about')\">关于本机</button>")
+                .append("<button class=\"pill\" data-sub=\"sub-cert\" onclick=\"jumpSec(this,'sub-cert')\">网页证书</button>")
+                .append("<button class=\"pill\" data-sub=\"sub-update\" onclick=\"jumpSec(this,'sub-update')\">软件更新</button>")
+                .append("<button class=\"pill\" data-sub=\"sub-sys\" onclick=\"jumpSec(this,'sub-sys')\">系统信息</button>")
+                .append("</div>")
+                .append("<button class=\"nav-item\" id=\"tab1\" onclick=\"showTab(1)\">")
+                .append("<svg viewBox=\"0 0 24 24\"><path d=\"M2 8.5a15 15 0 0 1 20 0\"/><path d=\"M5 12a10 10 0 0 1 14 0\"/><path d=\"M8.5 15.5a5 5 0 0 1 7 0\"/><path d=\"M12 19h.01\"/></svg><span>WiFi 设置</span></button>")
+                .append("<button class=\"nav-item\" id=\"tab2\" onclick=\"showTab(2)\">")
+                .append("<svg viewBox=\"0 0 24 24\"><rect x=\"2\" y=\"4\" width=\"20\" height=\"13\" rx=\"2\"/><path d=\"M8 21h8\"/><path d=\"M12 17v4\"/></svg><span>网页投屏</span></button>")
+                .append("<button class=\"nav-item\" id=\"tab3\" onclick=\"showTab(3)\">")
+                .append("<svg viewBox=\"0 0 24 24\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1.5\"/></svg><span>应用管理</span></button>")
+                .append("<button class=\"nav-item\" id=\"tab4\" onclick=\"showTab(4)\">")
+                .append("<svg viewBox=\"0 0 24 24\"><path d=\"M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.4A8 8 0 1 1 21 12z\"/></svg><span>短信转发</span></button>")
+                .append("</nav>")
+                .append("<div class=\"side-foot\"><button class=\"nav-item\" onclick=\"powerAction('reboot')\">")
+                .append("<svg viewBox=\"0 0 24 24\"><path d=\"M21 12a9 9 0 1 1-2.6-6.4\"/><path d=\"M21 3v6h-6\"/></svg><span>重启设备</span></button></div>")
+                .append("</aside>");
+
+        // ---------- 顶栏 ----------
+        h.append("<main class=\"main\"><header class=\"topbar\"><div class=\"t\" id=\"pageTitle\">首页</div>")
+                .append("<div class=\"r\"><span class=\"dev-tag\">").append(escapeHtml(devLabel)).append(" · 简易桌面后台</span>")
+                .append("<button class=\"theme-btn\" onclick=\"toggleThemePanel(event)\" title=\"主题设置\">")
+                .append("<svg viewBox=\"0 0 24 24\"><path d=\"M12 3a9 9 0 1 0 0 18c1.2 0 2-.9 2-2 0-.5-.2-.9-.5-1.3-.3-.4-.5-.8-.5-1.2 0-1.1.9-2 2-2h2.4A4.6 4.6 0 0 0 22 9.9C21.4 5.9 17.1 3 12 3z\"/><circle cx=\"7.5\" cy=\"11\" r=\"1\"/><circle cx=\"10.5\" cy=\"7.5\" r=\"1\"/><circle cx=\"15\" cy=\"7.5\" r=\"1\"/></svg>")
+                .append("<span>主题</span></button></div></header>")
+                .append(themePanelHtml())
+                .append("<div class=\"content\">");
+
+        // ---------- 第一页：首页（概览 + 各子页；侧边栏跳转按钮切换显示） ----------
+        h.append("<div id=\"page0\">");
+
+        // 子页：首页概览（仪表盘 + 状态卡）
+        h.append("<div class=\"subpage\" id=\"sub-home\">")
+                .append("<div class=\"card sec-card dash-card\"><div class=\"card-title\">资源监控")
+                .append("<span class=\"sub\" id=\"dashSub\">实时采样</span>")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"refreshDash()\">刷新</button></div></div>")
+                .append("<div class=\"gauges\" id=\"gauges\">")
+                .append(gaugeHtml("Sig", "信号", "#5b6bfa"))
+                .append(gaugeHtml("Cpu", "CPU", "#38bdf8"))
+                .append(gaugeHtml("Mem", "运存", "#8b5cf6"))
+                .append(gaugeHtml("Store", "储存", "#f59e0b"))
+                .append(gaugeHtml("Temp", "温度", "#f97316"))
+                .append(gaugeHtml("Bat", "电量", "#22c55e"))
+                .append("</div></div>")
+                .append("<div class=\"dash-cards\">")
+                .append("<div class=\"mini-cards\">")
+                .append("<div class=\"card stat-card\"><div class=\"stat-ico ok\">✓</div><div><div class=\"stat-k\">已联网</div>")
+                .append("<div class=\"stat-v\" id=\"netStat\">加载中…</div></div></div>")
+                .append("<div class=\"card stat-card\"><div class=\"stat-ico blue\">▦</div><div><div class=\"stat-k\">已安装应用</div>")
+                .append("<div class=\"stat-v\">共 ").append(count).append(" 个</div></div></div>")
+                .append("</div>")
+                .append("<div class=\"card\"><div class=\"card-title\">IP 地址（局域网）</div>")
+                .append("<div class=\"kv\" id=\"ipCard\">").append(ipRows).append("</div></div>")
+                .append("<div class=\"card\"><div class=\"card-title\">网络接口状态</div><div class=\"if-row\">")
+                .append("<div class=\"if-chip\"><b>WiFi</b><span id=\"ifWifi\">")
+                .append(escapeHtml(NetworkUtils.getWifiSsid(context))).append("</span></div>")
+                .append("<div class=\"if-chip\"><b>移动数据</b><span id=\"ifData\">加载中…</span></div>")
+                .append("</div></div></div></div>");
+
+        // 子页：设备信息（整行卡片，对应旧版第一页的实时状态网格）
+        h.append("<div class=\"subpage\" id=\"sub-device\" style=\"display:none\">")
+                .append("<div class=\"card sec-card\" id=\"sec-device\"><div class=\"card-title\">设备信息")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadDevice()\">刷新</button></div></div>")
+                .append("<div class=\"info-grid\" id=\"deviceInfo\"><div class=\"muted\">加载中…</div></div></div></div>");
+
+        // 子页：快捷开关
+        h.append("<div class=\"subpage\" id=\"sub-switch\" style=\"display:none\">")
+                .append("<div class=\"card sec-card\" id=\"sec-switch\"><div class=\"card-title\">快捷开关</div>")
+                .append("<div class=\"switches\">")
+                .append(swRow("wifiSw", "wifiState", "WiFi", "toggleWifi()"))
+                .append(swRow("dataSw", "dataState", "移动数据", "toggleData()"))
+                .append(swRow("dataAutoSw", "dataAutoState", "开机自动关移动数据", "toggleDataAuto()"))
+                .append(swRow("apSw", "apState", "热点", "toggleAp()"))
+                .append(swRow("stayonSw", "stayonState", "强制亮屏", "toggleStayOn()"))
+                .append(swRow("airplaneSw", "airplaneState", "飞行模式", "toggleAirplane()"))
+                .append(swRow("autocloseSw", "autocloseState", "自动关闭飞行模式", "toggleAutoClose()"))
+                .append("</div>")
+                .append("<div class=\"muted\" style=\"margin-top:10px\">按设备自动设定：纸盒类（纸盒 410 / JZ09）默认开启；")
+                .append("其它带原厂后台的设备默认关闭，避免抢飞行模式控制权。可手动切换。</div></div></div>");
+
+        // 子页：SIM 卡
+        h.append("<div class=\"subpage\" id=\"sub-sim\" style=\"display:none\">")
+                .append("<div class=\"card sec-card\" id=\"sec-sim\"><div class=\"card-title\">SIM 卡（切卡）")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadSim()\">刷新</button></div></div>")
+                .append("<div class=\"mode-btns\">")
+                .append("<button class=\"mode-btn\" id=\"simSlot0\" onclick=\"switchSim(0)\">卡一 · 外置卡<small>SIM 1</small></button>")
+                .append("<button class=\"mode-btn\" id=\"simSlot1\" onclick=\"switchSim(1)\">卡二 · 内置卡<small>SIM 2</small></button>")
+                .append("</div>")
+                .append("<div class=\"muted\" id=\"simState\" style=\"margin-top:10px\">当前卡：加载中…</div>")
+                .append("<div class=\"muted\" style=\"margin-top:6px\">")
+                .append(DeviceProfile.isJz09(context)
+                        ? "JZ09：按原厂机制发送 android.led.sim.switch（slot 1/2），切卡由底层固件执行。"
+                        : "按原厂机制发送 ELINK 切卡广播。")
+                .append("</div>")
+                .append("<div class=\"sw\" style=\"margin-top:10px\"><div><div class=\"k\">开机自动切外置卡</div>")
+                .append("<div class=\"v\" id=\"simAutoState\">加载中…</div></div>")
+                .append("<button class=\"switch\" id=\"simAutoSw\" onclick=\"toggleSimAuto()\"></button></div></div></div>");
+
+        // 子页：网络模式
+        h.append("<div class=\"subpage\" id=\"sub-net\" style=\"display:none\">")
+                .append("<div class=\"card sec-card\" id=\"sec-net\"><div class=\"card-title\">网络模式（")
+                .append(escapeHtml(devLabel)).append(" · 4G/3G）")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadNetMode()\">刷新</button></div></div>")
+                .append("<div class=\"mode-btns\" id=\"netmodeBtns\"><div class=\"muted\">加载中…</div></div>")
+                .append("<div class=\"muted\" id=\"netmodeState\" style=\"margin-top:8px\">当前模式：加载中…</div>")
+                .append("<div class=\"muted\" style=\"margin-top:6px\">")
+                .append(DeviceProfile.isJz09(context)
+                        ? "JZ09：写入系统设置并读回确认；radio log 未见基带即时下发，实际以 SIM 注册后原厂后台为准。"
+                        : "切换后基带会重新搜网（约数秒），设置写入固件、重启后保持。")
+                .append("</div></div></div>");
+
+        // 子页：无线 ADB
+        h.append("<div class=\"subpage\" id=\"sub-adb\" style=\"display:none\">")
+                .append("<div class=\"card sec-card\" id=\"sec-adb\"><div class=\"card-title\">无线 ADB（手机甲壳虫控制）")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadAdb()\">刷新</button></div></div>")
+                .append(swRow("adbSw", "adbState", "无线 ADB", "toggleAdb()"))
+                .append(swRow("adbAutoSw", "adbAutoState", "开机自动开启", "toggleAdbAuto()"))
+                .append("<div class=\"muted\" id=\"adbInfo\" style=\"margin-top:8px\">连接地址：加载中…</div></div></div>");
+
+        // 子页：Root 权限
+        h.append("<div class=\"subpage\" id=\"sub-root\" style=\"display:none\">")
+                .append("<div class=\"card sec-card\" id=\"sec-root\"><div class=\"card-title\">Root 权限</div>")
+                .append("<div class=\"status-row\"><span id=\"rootBadge\" class=\"badge unk\">未检查</span>")
+                .append("<button class=\"btn ghost\" onclick=\"checkRoot()\">检查 / 获取 Root</button></div></div></div>");
+
+        // 子页：关于本机
+        h.append("<div class=\"subpage\" id=\"sub-about\" style=\"display:none\">")
+                .append("<div class=\"card sec-card\" id=\"sec-about\"><div class=\"card-title\">关于本机</div>")
+                .append("<div class=\"info-grid\" id=\"aboutInfo\"><div class=\"muted\">加载中…</div></div></div></div>");
+
+        // 子页：网页证书 + 电源
+        h.append("<div class=\"subpage\" id=\"sub-cert\" style=\"display:none\">")
+                .append("<div class=\"card sec-card\" id=\"sec-cert\"><div class=\"card-title\">关于本网页")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadCert()\">刷新</button></div></div>")
+                .append("<div class=\"muted\">简易桌面内置网页后台 · 网页证书为 Mozilla CA 根证书包，")
+                .append("用于本页发起的 HTTPS 请求与短信转发。</div>")
+                .append("<div class=\"form\"><label>网页证书更新</label>")
+                .append("<select id=\"certMode\" onchange=\"setCertMode(this.value)\">")
+                .append("<option value=\"never\">从不更新</option><option value=\"1\">1天</option>")
+                .append("<option value=\"15\">15天</option><option value=\"30\">30天</option>")
+                .append("<option value=\"once\">一次更新（立即更新一次，之后不再自动）</option></select></div>")
+                .append("<div class=\"status-row\" style=\"margin-top:10px\">")
+                .append("<button class=\"btn ghost\" onclick=\"updateCertOnce()\">立即更新一次</button>")
+                .append("<span class=\"muted\" id=\"certState\">加载中…</span></div>")
+                .append("<div class=\"info-grid\" id=\"certInfo\" style=\"margin-top:12px\"></div>")
+                .append("<div class=\"muted\" style=\"margin-top:8px\">更新包仅保存在本机应用目录，校验通过才替换，失败自动保留原证书。</div>")
+                .append("<div class=\"status-row\" style=\"margin-top:12px\">")
+                .append("<button class=\"btn ghost\" onclick=\"powerAction('reboot')\">重启设备</button>")
+                .append("<button class=\"btn ghost\" onclick=\"powerAction('poweroff')\">关机设备</button></div>")
+                .append("<div class=\"muted\" style=\"margin-top:8px\">重启约 1~2 分钟恢复；关机后设备直接断电，需重新插电开机。")
+                .append("执行后本网页连接断开属正常现象。</div></div></div>");
+
+        // 子页：软件更新
+        h.append("<div class=\"subpage\" id=\"sub-update\" style=\"display:none\">")
+                .append("<div class=\"card sec-card\" id=\"sec-update\"><div class=\"card-title\">软件更新")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadUpdate()\">刷新</button></div></div>")
+                .append("<div class=\"muted\" id=\"updateState\">当前版本：加载中…</div>")
+                .append("<div class=\"form\"><label>更新源 / 镜像源（下载失败自动切换备用源）</label>")
+                .append("<select id=\"updateMirror\" onchange=\"setUpdateMirror(this.value)\"></select></div>")
+                .append("<div class=\"form\" id=\"updateCustomWrap\" style=\"display:none\">")
+                .append("<label>自定义镜像前缀（拼在 GitHub 原始地址前，例如 https://gh-proxy.com/）</label>")
+                .append("<input id=\"updateCustomPrefix\" placeholder=\"https://example.com/\">")
+                .append("<div class=\"status-row\" style=\"margin-top:8px\">")
+                .append("<button class=\"btn ghost\" onclick=\"saveUpdateCustom()\">保存镜像</button></div></div>")
+                .append("<div class=\"status-row\" style=\"margin-top:10px\">")
+                .append("<button class=\"btn\" onclick=\"checkUpdate()\">检测更新</button>")
+                .append("<button class=\"btn ghost\" id=\"updateInstallBtn\" style=\"display:none\" onclick=\"installUpdate()\">下载并安装</button></div>")
+                .append("<div class=\"muted\" id=\"updateProgress\" style=\"margin-top:8px\"></div>")
+                .append("<div class=\"muted\" id=\"updateNotes\" style=\"white-space:pre-wrap;margin-top:6px\"></div>")
+                .append("<div class=\"muted\" style=\"margin-top:8px\">检查走 GitHub Releases（API 限流或失败时改用 releases/latest 重定向探测）；")
+                .append("有 Root 时静默安装，无 Root 时调起系统安装界面。若桌面正在重启导致读取状态失败，稍等几秒刷新即可。</div></div></div>");
+
+        // 子页：系统信息
+        h.append("<div class=\"subpage\" id=\"sub-sys\" style=\"display:none\">")
+                .append("<div class=\"card sec-card\" id=\"sec-sys\"><div class=\"card-title\">系统信息")
+                .append("<span class=\"sub\">实时采样</span>")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadMetrics()\">刷新</button></div></div>")
+                .append("<div class=\"metric\"><div class=\"metric-k\">CPU 使用率</div>")
+                .append("<div class=\"track\"><div class=\"fill\" id=\"cpuFill\" style=\"width:0%\"></div></div>")
+                .append("<div class=\"metric-v\" id=\"cpuVal\">读取中…</div></div>")
+                .append("<div class=\"metric\"><div class=\"metric-k\">内存使用率</div>")
+                .append("<div class=\"track\"><div class=\"fill\" id=\"memFill\" style=\"width:0%\"></div></div>")
+                .append("<div class=\"metric-v\" id=\"memVal\">读取中…</div></div>")
+                .append("<div class=\"metric\"><div class=\"metric-k\">信号强度</div>")
+                .append("<div class=\"track\"><div class=\"fill blue\" id=\"sigFill\" style=\"width:0%\"></div></div>")
+                .append("<div class=\"metric-v\" id=\"sigVal\">—</div></div>")
+                .append("<div class=\"info-grid sys-meta\">")
+                .append(cellHtml("设备型号", Build.MANUFACTURER + " " + Build.MODEL))
+                .append(cellHtml("Android 版本", Build.VERSION.RELEASE + "（API " + Build.VERSION.SDK_INT + "）"))
+                .append(cellHtml("内核版本", DeviceInfoUtils.getKernelVersion()))
+                .append("<div class=\"cell\"><b>运行时长</b><span id=\"metaUptime\">读取中…</span></div>")
+                .append("</div></div></div>");
+
+        h.append("</div>"); // #page0
+
+        // ---------- 第二页：WiFi 设置 ----------
+        h.append("<div id=\"page1\" style=\"display:none\"><div class=\"cols\">")
+                .append("<div class=\"card\"><div class=\"card-title\">WiFi 模式</div><div class=\"mode-btns\">")
+                .append("<button class=\"mode-btn\" id=\"modeAp\" onclick=\"setMode('ap')\">热点模式")
+                .append("<small>设备共享 4G 给其它设备</small></button>")
+                .append("<button class=\"mode-btn\" id=\"modeSta\" onclick=\"setMode('sta')\">WiFi 模式")
+                .append("<small>设备连接已有 WiFi 网络</small></button></div>")
+                .append("<div class=\"muted\" style=\"margin-top:10px\">热点模式与 WiFi 模式互斥，切换会短暂断开当前网页连接。</div></div>")
+
+                .append("<div class=\"card\"><div class=\"card-title\">开机自动连接 WiFi")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadAutoWifi()\">刷新</button></div></div>")
+                .append("<div class=\"sw\"><div><div class=\"k\">自动连接</div><div class=\"v\" id=\"autoWifiState\">加载中…</div></div>")
+                .append("<button class=\"switch\" id=\"autoWifiSw\" onclick=\"toggleAutoWifi()\"></button></div>")
+                .append("<div class=\"form\">")
+                .append("<label>WiFi 名称（SSID）</label><input id=\"autoWifiSsid\" placeholder=\"例如 MyHomeWiFi\">")
+                .append("<div id=\"savedWifiChips\" class=\"saved-chips\"><div class=\"muted\">本机已保存的 WiFi 加载中…</div></div>")
+                .append("<label>WiFi 密码</label><input id=\"autoWifiPwd\" type=\"password\" placeholder=\"WiFi 密码\">")
+                .append("<label>安全类型</label><select id=\"autoWifiSec\">")
+                .append("<option value=\"PSK\">WPA/WPA2（需要密码）</option>")
+                .append("<option value=\"OPEN\">开放网络（无密码）</option></select>")
+                .append("<div class=\"status-row\" style=\"margin-top:14px\">")
+                .append("<button class=\"btn\" onclick=\"saveAutoWifi()\">保存</button>")
+                .append("<button class=\"btn ghost\" onclick=\"connectAutoWifiNow()\">立即连接</button></div>")
+                .append("<div class=\"muted\" id=\"autoWifiInfo\" style=\"margin-top:8px\"></div></div></div>")
+
+                .append("<div class=\"card\"><div class=\"card-title\">WiFi 管理")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"scanWifi()\">扫描</button></div></div>")
+                .append("<div id=\"wifiList\"><div class=\"muted\">点击「扫描」查看附近 WiFi（WiFi 模式下可用）</div></div></div>")
+
+                .append("<div class=\"card\"><div class=\"card-title\">USB 网络共享")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadUsb()\">刷新</button></div></div>")
+                .append("<div class=\"sw\"><div><div class=\"k\">开机自动开启</div>")
+                .append("<div class=\"v\" id=\"usbAutoState\">加载中…</div></div>")
+                .append("<button class=\"switch\" id=\"usbAutoSw\" onclick=\"toggleUsbAuto()\"></button></div>")
+                .append("<div class=\"status-row\" style=\"margin-top:10px\">")
+                .append("<button class=\"btn\" onclick=\"usbToggle()\">立即开启 USB 网络</button></div>")
+                .append("<div class=\"muted\" id=\"usbInfo\" style=\"margin-top:8px\"></div></div>")
+                .append("</div></div>");
+
+        // ---------- 第三页：网页投屏 ----------
+        h.append("<div id=\"page2\" style=\"display:none\"><div class=\"cast-grid\">")
+                .append("<div class=\"card\"><div class=\"card-title\">网页投屏")
+                .append("<span class=\"sub\" id=\"screenState\">未开始</span></div>")
+                .append("<div class=\"status-row\" style=\"margin-bottom:10px\">")
+                .append("<button class=\"btn\" id=\"screenBtn\" onclick=\"toggleScreen()\">开始投屏</button>")
+                .append("<button class=\"btn ghost\" onclick=\"checkRoot()\">检测 Root</button></div>")
+                .append("<div class=\"key-row\">")
+                .append("<button class=\"key-btn\" onclick=\"sendKey(4)\">◀ 返回</button>")
+                .append("<button class=\"key-btn\" onclick=\"sendKey(3)\">● 主页</button>")
+                .append("<button class=\"key-btn\" onclick=\"sendKey(187)\">▣ 后台</button></div>")
+                .append("<div class=\"screen-box\" id=\"screenBox\">")
+                .append("<img id=\"screenImg\" style=\"display:none\">")
+                .append("<div class=\"screen-empty\" id=\"screenEmpty\">点击「开始投屏」后显示设备屏幕</div></div>")
+                .append("<div class=\"muted\" style=\"margin-top:10px\">点击画面=点击屏幕；桌面右键 / 移动端长按画面=弹出菜单；画面不会拖动。</div></div>")
+
+                .append("<div class=\"card\"><div class=\"card-title\">投屏位置")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadScreenConfig()\">刷新</button></div></div>")
+                .append("<div class=\"key-row\">")
+                .append("<button class=\"key-btn\" id=\"rotBtn\" onclick=\"toggleRotation()\">方向：竖屏</button>")
+                .append("<button class=\"key-btn\" id=\"dispBtn\" onclick=\"toggleDisplay()\">屏幕：主屏</button>")
+                .append("<button class=\"key-btn\" id=\"bgBtn\" onclick=\"toggleBackground()\">背景：深色</button></div>")
+                .append("<div class=\"muted\">横屏显示请选「横屏」；部分设备支持副屏（display 1）。设置立即生效。</div></div>")
+                .append("</div></div>");
+
+        // ---------- 第四页：应用管理 ----------
+        h.append("<div id=\"page3\" style=\"display:none\"><div class=\"card\">")
+                .append("<div class=\"bar\"><span>已安装应用（").append(count).append("）· 点击图标即可启动</span>")
+                .append("<button class=\"link-btn\" onclick=\"location.reload()\">刷新</button></div>")
+                .append("<div class=\"grid\">")
+                .append(count == 0 ? "<div class=\"empty\">暂无应用</div>" : cards.toString())
+                .append("</div></div></div>");
+
+        // ---------- 第五页：短信 ----------
+        h.append("<div id=\"page4\" style=\"display:none\"><div class=\"cols\">")
+                .append("<div class=\"card\"><div class=\"card-title\">发送短信</div><div class=\"form\">")
+                .append("<label>收件号码</label><input id=\"sendPhone\" placeholder=\"手机号码\">")
+                .append("<label>短信内容</label><textarea id=\"sendText\" placeholder=\"要发送的内容\"></textarea>")
+                .append("<div class=\"status-row\" style=\"margin-top:14px\">")
+                .append("<button class=\"btn\" onclick=\"sendSms()\">发送短信</button></div>")
+                .append("</div></div>")
+                .append("<div class=\"card\"><div class=\"card-title\">短信记录")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadSms()\">刷新</button></div></div>")
+                .append("<div class=\"sms-tools\"><span>删除早于</span>")
+                .append("<button class=\"link-btn danger\" onclick=\"delSms(1)\">1 天</button>")
+                .append("<button class=\"link-btn danger\" onclick=\"delSms(3)\">3 天</button>")
+                .append("<button class=\"link-btn danger\" onclick=\"delSms(7)\">7 天</button>")
+                .append("<button class=\"link-btn danger\" onclick=\"delSms(15)\">15 天</button>")
+                .append("<button class=\"link-btn danger\" onclick=\"delSms(30)\">30 天</button>")
+                .append("</div>")
+                .append("<div id=\"smsList\"><div class=\"muted\">暂无短信（收/发后自动显示，最多保留 200 条）</div></div></div>")
+                .append("</div>")
+
+                .append("<div class=\"card\"><div class=\"card-title\">短信转发")
+                .append("<span class=\"sub\" id=\"smsEnabledState\"></span></div>")
+                .append("<div class=\"switches\">")
+                .append("<div class=\"sw\"><div><div class=\"k\">短信转发</div>")
+                .append("<div class=\"v\" id=\"smsState\">加载中…</div></div>")
+                .append("<button class=\"switch\" id=\"smsSw\" onclick=\"toggleSms()\"></button></div>")
+                .append("<div class=\"sw\"><div><div class=\"k\">本机号码隐藏</div>")
+                .append("<div class=\"v\">转发内容不附带本机卡号（隐私/简洁）</div></div>")
+                .append("<button class=\"switch\" id=\"hideLocalSw\" onclick=\"toggleHideLocal()\"></button></div>")
+                .append("<div class=\"sw\"><div><div class=\"k\">来信号码脱敏</div>")
+                .append("<div class=\"v\">转发时号码打码显示，如 138****1234</div></div>")
+                .append("<button class=\"switch\" id=\"maskSenderSw\" onclick=\"toggleMaskSender()\"></button></div>")
+                .append("</div>")
+                .append("<div class=\"form\">")
+                .append("<label>推送渠道</label>")
+                .append("<select id=\"chSelect\" onchange=\"pickChannel(this.value)\">")
+                .append("<option value=\"bark\">Bark（iPhone 推送）</option>")
+                .append("<option value=\"webhook\">自定义 Webhook</option>")
+                .append("<option value=\"dingtalk\">钉钉群机器人</option>")
+                .append("<option value=\"wecom\">企业微信机器人</option>")
+                .append("<option value=\"email\">邮箱（SMTP）</option>")
+                .append("<option value=\"sms\">转发到手机号</option>")
+                .append("<option value=\"serverchan\">Server酱</option>")
+                .append("<option value=\"telegram\">Telegram Bot</option></select>")
+
+                .append("<div id=\"f_bark\" class=\"ch-fields\">")
+                .append("<label>Bark Key</label><input id=\"barkKey\" placeholder=\"Bark 推送密钥\">")
+                .append("<label>Bark 服务器（可空，默认官方）</label><input id=\"barkServer\" placeholder=\"https://api.day.app\"></div>")
+
+                .append("<div id=\"f_webhook\" class=\"ch-fields\">")
+                .append("<label>Webhook URL</label><input id=\"webhookUrl\" placeholder=\"https://example.com/hook\"></div>")
+
+                .append("<div id=\"f_dingtalk\" class=\"ch-fields\">")
+                .append("<label>钉钉机器人 access_token</label><input id=\"dingtalkToken\" placeholder=\"粘贴机器人 Webhook 完整地址，或仅填 access_token 部分\">")
+                .append("<label>加签密钥（可选，不填则不加签）</label><input id=\"dingtalkSecret\" placeholder=\"SEC 开头密钥\"></div>")
+
+                .append("<div id=\"f_wecom\" class=\"ch-fields\">")
+                .append("<label>企业微信机器人 key</label><input id=\"wecomKey\" placeholder=\"粘贴机器人 Webhook 完整地址，或仅填 key 部分\"></div>")
+
+                .append("<div id=\"f_email\" class=\"ch-fields\">")
+                .append("<label>SMTP 服务器</label><input id=\"emailHost\" placeholder=\"smtp.qq.com\">")
+                .append("<label>端口</label><input id=\"emailPort\" placeholder=\"465\">")
+                .append("<small>端口 465 自动走 SSL；25/587 会自动升级 TLS（StartTLS），不用手动选</small>")
+                .append("<label>发件邮箱</label><input id=\"emailUser\" placeholder=\"you@qq.com\">")
+                .append("<label>授权码 / 密码</label><input id=\"emailPass\" type=\"password\" placeholder=\"SMTP 授权码（不是邮箱登录密码）\">")
+                .append("<label>收件邮箱</label><input id=\"emailTo\" placeholder=\"target@example.com\">")
+                .append("<small>QQ/163 邮箱需在网页版「设置-账户」开启 SMTP 并获取授权码；多个收件人用逗号分隔</small></div>")
+
+                .append("<div id=\"f_sms\" class=\"ch-fields\">")
+                .append("<label>转发目标手机号</label><input id=\"smsPhone\" placeholder=\"13800000000\">")
+                .append("<small>收到的短信会用本机 SIM 再发一条到该号码</small></div>")
+
+                .append("<div id=\"f_serverchan\" class=\"ch-fields\">")
+                .append("<label>Server酱 SendKey</label><input id=\"serverchanKey\" placeholder=\"SCT 开头的 key\"></div>")
+
+                .append("<div id=\"f_telegram\" class=\"ch-fields\">")
+                .append("<label>Bot Token</label><input id=\"telegramToken\" placeholder=\"123456:ABC...\">")
+                .append("<label>Chat ID</label><input id=\"telegramChatid\" placeholder=\"聊天 ID\"></div>")
+
+                .append("<label>本机号码（可选）</label><input id=\"localNumber\" placeholder=\"留空则自动读取设备卡号\">")
+                .append("<div class=\"status-row\" style=\"margin-top:14px\">")
+                .append("<button class=\"btn\" onclick=\"saveSms()\">保存配置</button>")
+                .append("<button class=\"btn ghost\" onclick=\"testSms()\">测试推送</button></div>")
+                .append("</div></div>");
+
+        h.append("</div>"); // #page4
+
+        h.append("</div>"); // .content
+        h.append("</main></div>"); // main + .layout
+
+        // ---------- 右键菜单 / 提示 ----------
+        h.append("<div class=\"ctx-menu\" id=\"ctxMenu\">")
+                .append("<div onclick=\"sendKey(4)\">◀ 返回键</div>")
+                .append("<div onclick=\"sendKey(3)\">● 主页键</div>")
+                .append("<div onclick=\"sendKey(187)\">▣ 后台任务</div>")
+                .append("<div onclick=\"refreshScreen()\">刷新画面</div></div>")
+                .append("<div id=\"toast\"></div>")
+                .append("<script>").append(js).append("</script></body></html>");
+        return h.toString();
+    }
+
+    /** 开关行 HTML 片段（id / 状态文本 id / 标题 / 点击处理函数）。 */
+    private String swRow(String id, String stateId, String title, String handler) {
+        return "<div class=\"sw\"><div><div class=\"k\">" + escapeHtml(title)
+                + "</div><div class=\"v\" id=\"" + stateId + "\">加载中…</div></div>"
+                + "<button class=\"switch\" id=\"" + id + "\" onclick=\"" + handler + "\"></button></div>";
+    }
+
+    /** 信息格 HTML 片段。 */
+    private String cellHtml(String key, String value) {
+        return "<div class=\"cell\"><b>" + escapeHtml(key) + "</b><span>"
+                + escapeHtml(value) + "</span></div>";
+    }
+
+    /** 读取 assets 下的文本资源（CSS / JS），失败时返回空串。 */
+    private String readAsset(String name) {
+        java.io.InputStream in = null;
+        try {
+            in = context.getAssets().open(name);
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return new String(bos.toByteArray(), "UTF-8");
+        } catch (Exception e) {
+            Log.e(TAG, "读取资源失败：" + name, e);
+            return "";
+        } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Exception ignored) {
+                }
+            }
+        }
+    }
+
+    /** 系统运行指标 JSON（/proc 只读采样；内核限制读取时返回 0/空值）。 */
+    private String systemMetricsJson() {
+        long memTotal = 0, memAvail = 0, memFree = 0, buffers = 0, cached = 0;
+        double load1 = 0, load5 = 0, load15 = 0, upSec = 0;
+        try (BufferedReader br = new BufferedReader(new java.io.FileReader("/proc/meminfo"))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.startsWith("MemTotal:")) memTotal = parseFirstKb(line);
+                else if (line.startsWith("MemAvailable:")) memAvail = parseFirstKb(line);
+                else if (line.startsWith("MemFree:")) memFree = parseFirstKb(line);
+                else if (line.startsWith("Buffers:")) buffers = parseFirstKb(line);
+                else if (line.startsWith("Cached:")) cached = parseFirstKb(line);
+            }
+        } catch (Exception ignored) {
+        }
+        if (memAvail <= 0) memAvail = memFree + buffers + cached;
+        try (BufferedReader br = new BufferedReader(new java.io.FileReader("/proc/loadavg"))) {
+            String line = br.readLine();
+            if (line != null) {
+                String[] p = line.trim().split("\\s+");
+                if (p.length > 0) load1 = Double.parseDouble(p[0]);
+                if (p.length > 1) load5 = Double.parseDouble(p[1]);
+                if (p.length > 2) load15 = Double.parseDouble(p[2]);
+            }
+        } catch (Exception ignored) {
+        }
+        try (BufferedReader br = new BufferedReader(new java.io.FileReader("/proc/uptime"))) {
+            String line = br.readLine();
+            if (line != null) upSec = Double.parseDouble(line.trim().split("\\s+")[0]);
+        } catch (Exception ignored) {
+        }
+        long memUsed = Math.max(0, memTotal - memAvail);
+        int memPct = memTotal > 0 ? (int) Math.round(memUsed * 100.0 / memTotal) : 0;
+        int cores = Runtime.getRuntime().availableProcessors();
+        if (cores <= 0) cores = 1;
+        int cpuPct = sampleCpuPct(cores, load1);
+        long up = (long) upSec;
+        String uptime = (up / 86400) + " 天 " + ((up % 86400) / 3600) + " 小时 " + ((up % 3600) / 60) + " 分";
+
+        // 储存：总容量读 eMMC 实际容量（/sys/block/mmcblk0/size，等同 adb shell cat 读取）；
+        // 剩余/已用取 /data 可写分区（普通应用可读）。
+        long storeDataTotal = 0, storeAvail = 0;
+        try {
+            StatFs sf = new StatFs("/data");
+            storeDataTotal = sf.getTotalBytes();
+            storeAvail = sf.getAvailableBytes();
+        } catch (Exception ignored) {
+        }
+        if (storeDataTotal < 0) storeDataTotal = 0;
+        if (storeAvail < 0) storeAvail = 0;
+        long emmcTotal = readEmmcTotalBytes();
+        long storeTotal = emmcTotal > 0 ? emmcTotal : storeDataTotal;
+        if (storeAvail > storeTotal) storeAvail = storeTotal;
+        long storeUsed = Math.max(0, storeDataTotal - storeAvail);
+        int storePct = storeTotal > 0 ? (int) Math.round(storeUsed * 100.0 / storeTotal) : 0;
+
+        // 温度：读取 thermal_zone 中合理范围内的最高值
+        double tempC = readThermalMaxC();
+        String tempZone = "";
+
+        // 电量/电池温度：读取系统粘性广播
+        int batteryPct = -1;
+        double batteryTempC = -1;
+        boolean charging = false;
+        try {
+            Intent bi = context.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (bi != null) {
+                int level = bi.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                int scale = bi.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+                if (level >= 0 && scale > 0) batteryPct = (int) Math.round(level * 100.0 / scale);
+                int bt = bi.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1000);
+                if (bt > 0 && bt < 1000) batteryTempC = bt / 10.0;
+                int status = bi.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                charging = status == BatteryManager.BATTERY_STATUS_CHARGING
+                        || status == BatteryManager.BATTERY_STATUS_FULL;
+            }
+        } catch (Exception ignored) {
         }
 
-        return "<!DOCTYPE html>"
-                + "<html lang=\"zh-CN\"><head><meta charset=\"utf-8\">"
-                + "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no\">"
-                + "<title>简易桌面 · 设备后台</title>"
-                + "<style>"
-                + "*{box-sizing:border-box;margin:0;padding:0}"
-                + "html,body{-webkit-text-size-adjust:100%}"
-                + "body{font-family:-apple-system,'Segoe UI','PingFang SC','Microsoft YaHei',sans-serif;"
-                + "background:#f4f5f7;color:#1a1a1a;min-height:100vh}"
-                + ".top{background:linear-gradient(135deg,#3b82f6,#2563eb);color:#fff;padding:20px 20px 16px}"
-                + ".top h1{font-size:20px;font-weight:600;margin-bottom:14px}"
-                + ".tabs{display:flex;gap:8px;margin-bottom:14px;overflow-x:auto;white-space:nowrap;"
-                + "-webkit-overflow-scrolling:touch}"
-                + ".tab{border:none;background:rgba(255,255,255,.16);color:#fff;padding:8px 16px;"
-                + "border-radius:20px;font-size:13px;cursor:pointer;transition:background .15s;flex-shrink:0}"
-                + ".tab.active{background:#fff;color:#2563eb;font-weight:600}"
-                + ".info{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}"
-                + ".info .cell{background:rgba(255,255,255,.14);border-radius:10px;padding:10px 12px;"
-                + "font-size:13px;word-break:break-all}"
-                + ".info .cell b{display:block;font-size:11px;font-weight:500;opacity:.8;margin-bottom:3px}"
-                + ".panel{background:#fff;border-radius:14px;margin:14px 20px;padding:16px;"
-                + "box-shadow:0 1px 4px rgba(0,0,0,.06)}"
-                + ".panel-title{font-size:14px;font-weight:600;margin-bottom:12px;color:#111827;"
-                + "display:flex;align-items:center;justify-content:space-between}"
-                + ".panel-title .mini{border:none;background:#eef2ff;color:#2563eb;padding:5px 12px;"
-                + "border-radius:8px;font-size:12px;cursor:pointer}"
-                + ".switches{display:flex;gap:12px;flex-wrap:wrap}"
-                + ".sw{flex:1;min-width:140px;display:flex;align-items:center;justify-content:space-between;"
-                + "background:#f8fafc;border-radius:12px;padding:14px 16px}"
-                + ".sw .k{font-size:14px;font-weight:500}"
-                + ".sw .v{font-size:12px;color:#9ca3af;margin-top:2px}"
-                + ".switch{position:relative;width:50px;height:28px;border-radius:14px;border:none;"
-                + "cursor:pointer;transition:background .2s;background:#d1d5db}"
-                + ".switch.on{background:#3b82f6}"
-                + ".switch::after{content:'';position:absolute;top:3px;left:3px;width:22px;height:22px;"
-                + "border-radius:50%;background:#fff;transition:left .2s;box-shadow:0 1px 3px rgba(0,0,0,.2)}"
-                + ".switch.on::after{left:25px}"
-                + ".info-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(160px,1fr));gap:10px}"
-                + ".info-grid .cell{background:#f8fafc;border-radius:12px;padding:12px 14px}"
-                + ".info-grid .cell b{display:block;font-size:12px;font-weight:500;color:#6b7280;margin-bottom:6px}"
-                + ".info-grid .cell span{font-size:15px;font-weight:600;word-break:break-all}"
-                + ".mode-btns{display:flex;gap:10px}"
-                + ".mode-btn{flex:1;border:2px solid #e5e7eb;background:#fff;color:#374151;padding:14px 12px;"
-                + "border-radius:12px;font-size:14px;font-weight:600;cursor:pointer;transition:all .15s}"
-                + ".mode-btn.active{border-color:#3b82f6;background:#eef2ff;color:#2563eb}"
-                + ".mode-btn small{display:block;font-weight:400;font-size:11px;color:#9ca3af;margin-top:4px}"
-                + ".wifi-item{display:flex;align-items:center;justify-content:space-between;"
-                + "padding:10px 12px;border-bottom:1px solid #f1f5f9}"
-                + ".wifi-item:last-child{border-bottom:none}"
-                + ".wifi-item .ssid{font-size:14px;font-weight:500;display:flex;align-items:center;gap:6px}"
-                + ".wifi-item .ssid .sig{font-size:11px;color:#9ca3af}"
-                + ".wifi-item .sec{font-size:11px;color:#9ca3af;margin-right:10px}"
-                + ".wifi-item .go{border:none;background:#2563eb;color:#fff;padding:5px 12px;"
-                + "border-radius:8px;font-size:12px;cursor:pointer}"
-                + ".wifi-item .pick{border:1px solid #3b82f6;background:#fff;color:#2563eb;padding:4px 10px;"
-                + "border-radius:8px;font-size:12px;cursor:pointer;margin-right:6px}"
-                + ".saved-chips{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}"
-                + ".saved-chips .chip-lbl{font-size:12px;color:#6b7280}"
-                + ".saved-chips .chip{border:1px solid #3b82f6;color:#2563eb;background:#fff;border-radius:12px;"
-                + "padding:3px 10px;font-size:12px;cursor:pointer;touch-action:manipulation}"
-                + ".saved-chips .chip:active{background:#eef2ff}"
-                + ".muted{color:#9ca3af;font-size:13px;padding:8px 0;line-height:1.5}"
-                + ".bar{display:flex;align-items:center;justify-content:space-between;"
-                + "padding:16px 20px 8px;font-size:14px;color:#6b7280}"
-                + ".bar button{border:none;background:#eef2ff;color:#2563eb;padding:7px 14px;"
-                + "border-radius:8px;font-size:13px;cursor:pointer}"
-                + ".grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));"
-                + "gap:14px;padding:8px 20px 30px}"
-                + ".app{display:flex;flex-direction:column;align-items:center;gap:8px;cursor:pointer;"
-                + "padding:10px 4px;border-radius:12px;transition:background .15s}"
-                + ".app:hover{background:#eef2ff}"
-                + ".avatar{width:52px;height:52px;border-radius:14px;background:#3b82f6;color:#fff;"
-                + "display:flex;align-items:center;justify-content:center;font-size:22px;font-weight:600;"
-                + "box-shadow:0 3px 8px rgba(59,130,246,.3)}"
-                + ".name{font-size:12px;text-align:center;max-width:80px;"
-                + "overflow:hidden;text-overflow:ellipsis;white-space:nowrap}"
-                + ".empty{padding:30px;text-align:center;color:#9ca3af}"
-                + ".status-row{display:flex;align-items:center;gap:8px;font-size:14px;flex-wrap:wrap}"
-                + ".badge{display:inline-block;padding:3px 12px;border-radius:12px;font-size:12px;font-weight:600}"
-                + ".badge.ok{background:#dcfce7;color:#16a34a}"
-                + ".badge.no{background:#fee2e2;color:#dc2626}"
-                + ".badge.unk{background:#f1f5f9;color:#64748b}"
-                + ".btn{border:none;background:#2563eb;color:#fff;padding:9px 18px;border-radius:10px;"
-                + "font-size:13px;cursor:pointer;touch-action:manipulation}"
-                + ".btn.ghost{background:#eef2ff;color:#2563eb}"
-                + ".btn:active{opacity:.75}"
-                + ".key-row{display:flex;gap:8px;margin-bottom:12px;flex-wrap:wrap}"
-                + ".key-btn{border:none;background:#f1f5f9;color:#334155;padding:9px 16px;border-radius:10px;"
-                + "font-size:13px;font-weight:500;cursor:pointer;touch-action:manipulation}"
-                + ".key-btn:active{background:#e2e8f0}"
-                + ".screen-box{position:relative;background:#0f172a;border-radius:12px;"
-                + "min-height:200px;display:flex;align-items:center;justify-content:center;overflow:hidden}"
-                + ".screen-box img{max-width:100%;display:block;cursor:crosshair;"
-                + "-webkit-user-drag:none;user-select:none;-webkit-user-select:none;touch-action:none}"
-                + ".screen-empty{color:#94a3b8;font-size:13px;padding:40px 0;text-align:center}"
-                + ".form label{display:block;font-size:12px;color:#6b7280;margin:12px 0 4px;font-weight:500}"
-                + ".form input{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #e5e7eb;"
-                + "border-radius:10px;font-size:14px;background:#fff;color:#111827}"
-                + ".form select{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #e5e7eb;"
-                + "border-radius:10px;font-size:14px;background:#fff;color:#111827}"
-                + ".form textarea{width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #e5e7eb;"
-                + "border-radius:10px;font-size:14px;background:#fff;color:#111827;resize:vertical;"
-                + "font-family:inherit;min-height:70px}"
-                + ".ch-fields{display:none}"
-                + ".sms-item{padding:12px;border-bottom:1px solid #f1f5f9}"
-                + ".sms-item:last-child{border-bottom:none}"
-                + ".sms-item .head{display:flex;justify-content:space-between;align-items:center;margin-bottom:6px}"
-                + ".sms-item .from{font-weight:600;font-size:14px}"
-                + ".sms-item .time{font-size:11px;color:#9ca3af}"
-                + ".sms-item .body{font-size:13px;color:#374151;white-space:pre-wrap;word-break:break-all}"
-                + ".sms-item .tag{font-size:11px;padding:1px 8px;border-radius:8px;font-weight:600}"
-                + ".sms-item .tag.ok{background:#dcfce7;color:#16a34a}"
-                + ".sms-item .tag.no{background:#fee2e2;color:#dc2626}"
-                + ".ctx-menu{position:fixed;background:#fff;border-radius:10px;box-shadow:0 8px 30px rgba(0,0,0,.2);"
-                + "padding:6px;z-index:999;min-width:140px;display:none}"
-                + ".ctx-menu div{padding:10px 14px;font-size:14px;border-radius:8px;cursor:pointer;"
-                + "white-space:nowrap;touch-action:manipulation}"
-                + ".ctx-menu div:hover{background:#f1f5f9}"
-                + ".ctx-menu div:active{background:#e2e8f0}"
-                + "#toast{position:fixed;left:50%;bottom:30px;transform:translateX(-50%);"
-                + "background:rgba(17,24,39,.92);color:#fff;padding:10px 18px;border-radius:20px;"
-                + "font-size:13px;opacity:0;transition:opacity .25s;pointer-events:none;max-width:80%;"
-                + "word-break:break-all;z-index:1000}"
-                + "@media(prefers-color-scheme:dark){body{background:#111827;color:#e5e7eb}"
-                + ".panel{background:#1f2937;box-shadow:none}.panel-title{color:#e5e7eb}"
-                + ".sw{background:#111827}.wifi-item{border-color:#374151}"
-                + ".bar{color:#9ca3af}.app:hover{background:#1f2937}.bar button{background:#1f2937;color:#93c5fd}"
-                + ".panel-title .mini{background:#1f2937;color:#93c5fd}"
-                + ".info-grid .cell{background:#111827}.info-grid .cell b{color:#9ca3af}"
-                + ".mode-btn{border-color:#374151;background:#1f2937;color:#e5e7eb}"
-                + ".mode-btn.active{border-color:#3b82f6;background:#1f2937;color:#93c5fd}"
-                + ".key-btn{background:#1f2937;color:#e5e7eb}.key-btn:active{background:#374151}"
-                + ".ctx-menu{background:#1f2937}.ctx-menu div:hover{background:#374151}.ctx-menu div:active{background:#4b5563}"
-                + ".form label{color:#9ca3af}.form input{background:#111827;border-color:#374151;color:#e5e7eb}"
-                + ".form select{background:#111827;border-color:#374151;color:#e5e7eb}"
-                + ".form textarea{background:#111827;border-color:#374151;color:#e5e7eb}"
-                + ".sms-item{border-color:#374151}.sms-item .body{color:#e5e7eb}}"
-                + ".notice-mask{position:fixed;left:0;top:0;right:0;bottom:0;"
-                + "background:rgba(15,23,42,.78);z-index:1100;display:none;"
-                + "align-items:center;justify-content:center;padding:20px}"
-                + ".notice-card{background:#fff;border-radius:16px;padding:22px;max-width:420px;"
-                + "width:100%;box-shadow:0 12px 40px rgba(0,0,0,.35);color:#111827}"
-                + ".notice-card h2{font-size:17px;margin-bottom:12px}"
-                + ".notice-card p{font-size:14px;line-height:1.8;color:#374151;margin-bottom:10px}"
-                + ".notice-card .btn{width:100%;margin-top:12px;padding:12px;font-size:15px}"
-                + "@media(prefers-color-scheme:dark){.notice-card{background:#1f2937;color:#e5e7eb}"
-                + ".notice-card p{color:#d1d5db}}"
-                + "</style></head><body>"
-                + "<div class=\"notice-mask\" id=\"noticeMask\">"
-                + "<div class=\"notice-card\"><h2>使用声明</h2>"
-                + "<p>本软件以 MIT 许可证开源发布，可免费获取源码、使用、修改与分发；在收费渠道购买前请先确认来源，谨防受骗。</p>"
-                + "<p>继续使用即表示你已阅读并同意以上声明。</p>"
-                + "<button class=\"btn\" onclick=\"agreeNotice()\">同意</button></div></div>"
-                + "<div class=\"top\"><h1>简易桌面 · 设备后台</h1>"
-                + "<div class=\"tabs\">"
-                + "<button class=\"tab active\" id=\"tab0\" onclick=\"showTab(0)\">设备信息</button>"
-                + "<button class=\"tab\" id=\"tab1\" onclick=\"showTab(1)\">WiFi</button>"
-                + "<button class=\"tab\" id=\"tab2\" onclick=\"showTab(2)\">投屏</button>"
-                + "<button class=\"tab\" id=\"tab3\" onclick=\"showTab(3)\">应用</button>"
-                + "<button class=\"tab\" id=\"tab4\" onclick=\"showTab(4)\">短信</button>"
-                + "</div>"
-                + "<div class=\"info\">" + info + "</div></div>"
+        return "{"
+                + "\"memTotal\":" + memTotal + ","
+                + "\"memUsed\":" + memUsed + ","
+                + "\"memPct\":" + memPct + ","
+                + "\"cpuPct\":" + cpuPct + ","
+                + "\"cores\":" + cores + ","
+                + "\"load1\":\"" + String.format(java.util.Locale.US, "%.2f", load1) + "\","
+                + "\"load5\":\"" + String.format(java.util.Locale.US, "%.2f", load5) + "\","
+                + "\"load15\":\"" + String.format(java.util.Locale.US, "%.2f", load15) + "\","
+                + "\"uptimeSec\":" + up + ","
+                + "\"uptime\":\"" + uptime + "\","
+                + "\"storageTotal\":" + storeTotal + ","
+                + "\"storageUsed\":" + storeUsed + ","
+                + "\"storageFree\":" + storeAvail + ","
+                + "\"storageDataTotal\":" + storeDataTotal + ","
+                + "\"storagePct\":" + storePct + ","
+                + "\"tempC\":" + (tempC > 0 ? String.format(java.util.Locale.US, "%.1f", tempC) : "null") + ","
+                + "\"tempZone\":\"" + escapeJson(tempZone) + "\","
+                + "\"batteryPct\":" + batteryPct + ","
+                + "\"batteryTemp\":" + (batteryTempC > 0 ? String.format(java.util.Locale.US, "%.1f", batteryTempC) : "null") + ","
+                + "\"charging\":" + charging
+                + "}";
+    }
 
-                // ---------- 第一页：设备信息 ----------
-                + "<div id=\"page0\">"
-                + "<div class=\"panel\"><div class=\"panel-title\">设备信息"
-                + "<button class=\"mini\" onclick=\"loadDevice()\">刷新</button></div>"
-                + "<div class=\"info-grid\" id=\"deviceInfo\"><div class=\"muted\">加载中…</div></div>"
-                + "</div>"
+    /** 读取 eMMC 总容量（字节）：/sys/block/mmcblk0/size 存的是 512 字节扇区数（eq adb shell cat）。 */
+    private static long readEmmcTotalBytes() {
+        String[] paths = {"/sys/block/mmcblk0/size", "/sys/block/mmcblk1/size"};
+        for (String p : paths) {
+            try (BufferedReader br = new BufferedReader(new java.io.FileReader(p))) {
+                String line = br.readLine();
+                if (line != null) {
+                    long sectors = Long.parseLong(line.trim());
+                    if (sectors > 0) return sectors * 512L;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return 0;
+    }
 
-                + "<div class=\"panel\"><div class=\"panel-title\">快捷开关</div>"
-                + "<div class=\"switches\">"
-                + "<div class=\"sw\"><div><div class=\"k\">WiFi</div><div class=\"v\" id=\"wifiState\">加载中…</div></div>"
-                + "<button class=\"switch\" id=\"wifiSw\" onclick=\"toggleWifi()\"></button></div>"
-                + "<div class=\"sw\"><div><div class=\"k\">移动数据</div><div class=\"v\" id=\"dataState\">加载中…</div></div>"
-                + "<button class=\"switch\" id=\"dataSw\" onclick=\"toggleData()\"></button></div>"
-                + "<div class=\"sw\"><div><div class=\"k\">开机自动关移动数据</div><div class=\"v\" id=\"dataAutoState\">加载中…</div></div>"
-                + "<button class=\"switch\" id=\"dataAutoSw\" onclick=\"toggleDataAuto()\"></button></div>"
-                + "<div class=\"sw\"><div><div class=\"k\">热点</div><div class=\"v\" id=\"apState\">加载中…</div></div>"
-                + "<button class=\"switch\" id=\"apSw\" onclick=\"toggleAp()\"></button></div>"
-                + "<div class=\"sw\"><div><div class=\"k\">强制亮屏</div><div class=\"v\" id=\"stayonState\">加载中…</div></div>"
-                + "<button class=\"switch\" id=\"stayonSw\" onclick=\"toggleStayOn()\"></button></div>"
-                + "<div class=\"sw\"><div><div class=\"k\">飞行模式</div><div class=\"v\" id=\"airplaneState\">加载中…</div></div>"
-                + "<button class=\"switch\" id=\"airplaneSw\" onclick=\"toggleAirplane()\"></button></div>"
-                + "<div class=\"sw\"><div><div class=\"k\">自动关闭飞行模式</div><div class=\"v\" id=\"autocloseState\">加载中…</div></div>"
-                + "<button class=\"switch\" id=\"autocloseSw\" onclick=\"toggleAutoClose()\"></button></div>"
-                + "</div>"
-                + "<div class=\"muted\" style=\"margin-top:8px\">按设备自动设定：纸盒类（纸盒 410 / JZ09）默认开启；"
-                + "其它带原厂后台的设备默认关闭，避免抢飞行模式控制权。可手动切换。</div>"
-                + "</div>"
+    /** /proc/stat 两次采样的 CPU 占用；首次或读取失败时退回 loadavg 估算。 */
+    private static long lastCpuTotal = -1, lastCpuIdle = -1;
 
-                + "<div class=\"panel\"><div class=\"panel-title\">SIM 卡（切卡）"
-                + "<button class=\"mini\" onclick=\"loadSim()\">刷新</button></div>"
-                + "<div class=\"mode-btns\">"
-                + "<button class=\"mode-btn\" id=\"simSlot0\" onclick=\"switchSim(0)\">卡一 · 外置卡"
-                + "<small>SIM 1</small></button>"
-                + "<button class=\"mode-btn\" id=\"simSlot1\" onclick=\"switchSim(1)\">卡二 · 内置卡"
-                + "<small>SIM 2</small></button>"
-                + "</div>"
-                + "<div class=\"muted\" id=\"simState\">当前卡：加载中…</div>"
-                + "<div class=\"muted\" style=\"margin-top:6px\">" + (DeviceProfile.isJz09(context)
-                        ? "JZ09：按原厂机制发送 android.led.sim.switch（slot 1/2），切卡由底层固件执行。"
-                        : "按原厂机制发送 ELINK 切卡广播。") + "</div>"
-                + "<div class=\"sw\" style=\"margin-top:10px\"><div><div class=\"k\">开机自动切外置卡</div>"
-                + "<div class=\"v\" id=\"simAutoState\">加载中…</div></div>"
-                + "<button class=\"switch\" id=\"simAutoSw\" onclick=\"toggleSimAuto()\"></button></div>"
-                + "</div>"
+    private synchronized int sampleCpuPct(int cores, double load1) {
+        try (BufferedReader br = new BufferedReader(new java.io.FileReader("/proc/stat"))) {
+            String line = br.readLine();
+            if (line != null && line.startsWith("cpu")) {
+                String[] p = line.trim().split("\\s+");
+                long total = 0, idle = 0;
+                for (int i = 1; i < p.length; i++) {
+                    long v = Long.parseLong(p[i]);
+                    total += v;
+                    if (i == 4 || i == 5) idle += v; // idle + iowait
+                }
+                int pct = -1;
+                if (lastCpuTotal > 0 && total > lastCpuTotal) {
+                    long dt = total - lastCpuTotal;
+                    long di = Math.max(0, idle - lastCpuIdle);
+                    pct = (int) Math.max(0, Math.min(100, Math.round((dt - di) * 100.0 / dt)));
+                }
+                lastCpuTotal = total;
+                lastCpuIdle = idle;
+                if (pct >= 0) return pct;
+            }
+        } catch (Exception ignored) {
+        }
+        return (int) Math.max(0, Math.min(100, Math.round(load1 * 100.0 / Math.max(1, cores))));
+    }
 
-                + "<div class=\"panel\"><div class=\"panel-title\">网络模式（" + devLabel + " · 4G/3G）"
-                + "<button class=\"mini\" onclick=\"loadNetMode()\">刷新</button></div>"
-                + "<div class=\"mode-btns\" id=\"netmodeBtns\"><div class=\"muted\">加载中…</div></div>"
-                + "<div class=\"muted\" id=\"netmodeState\" style=\"margin-top:8px\">当前模式：加载中…</div>"
-                + "<div class=\"muted\">" + (DeviceProfile.isJz09(context)
-                        ? "JZ09：写入系统设置并读回确认；radio log 未见基带即时下发，实际以 SIM 注册后原厂后台为准。"
-                        : "切换后基带会重新搜网（约数秒），设置写入固件、重启后保持。") + "</div></div>"
+    /** 读取 thermal_zone 的 temp 节点，取有效温度（摄氏度）的最大值；读不到返回 -1。 */
+    private double readThermalMaxC() {
+        double max = -1;
+        try {
+            String[] bases = new String[]{"/sys/class/thermal", "/sys/devices/virtual/thermal"};
+            for (int b = 0; b < bases.length; b++) {
+                java.io.File dir = new java.io.File(bases[b]);
+                java.io.File[] subs = dir.listFiles();
+                if (subs == null) continue;
+                for (int i = 0; i < subs.length; i++) {
+                    String name = subs[i].getName();
+                    if (name == null || !name.startsWith("thermal_zone")) continue;
+                    java.io.File f = new java.io.File(subs[i], "temp");
+                    if (!f.exists()) continue;
+                    BufferedReader br = null;
+                    try {
+                        br = new BufferedReader(new java.io.FileReader(f));
+                        String line = br.readLine();
+                        if (line == null) continue;
+                        double v = Double.parseDouble(line.trim());
+                        if (v > 1000) v = v / 1000.0;
+                        if (v >= 5 && v <= 120 && v > max) max = v;
+                    } catch (Exception ignored) {
+                    } finally {
+                        if (br != null) {
+                            try {
+                                br.close();
+                            } catch (Exception ignored) {
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+        return max;
+    }
 
-
-                + "<div class=\"panel\"><div class=\"panel-title\">无线 ADB（手机甲壳虫控制）"
-                + "<button class=\"mini\" onclick=\"loadAdb()\">刷新</button></div>"
-                + "<div class=\"sw\"><div><div class=\"k\">无线 ADB</div><div class=\"v\" id=\"adbState\">加载中…</div></div>"
-                + "<button class=\"switch\" id=\"adbSw\" onclick=\"toggleAdb()\"></button></div>"
-                + "<div class=\"sw\"><div><div class=\"k\">开机自动开启</div><div class=\"v\" id=\"adbAutoState\">加载中…</div></div>"
-                + "<button class=\"switch\" id=\"adbAutoSw\" onclick=\"toggleAdbAuto()\"></button></div>"
-                + "<div class=\"muted\" id=\"adbInfo\">连接地址：加载中…</div></div>"
-
-                + "<div class=\"panel\"><div class=\"panel-title\">Root 权限</div>"
-                + "<div class=\"status-row\"><span id=\"rootBadge\" class=\"badge unk\">未检查</span>"
-                + "<button class=\"btn ghost\" onclick=\"checkRoot()\">检查 / 获取 Root</button></div></div>"
-
-                + "<div class=\"panel\"><div class=\"panel-title\">关于本机</div>"
-                + "<div class=\"info-grid\" id=\"aboutInfo\"><div class=\"muted\">加载中…</div></div></div>"
-
-                + "<div class=\"panel\"><div class=\"panel-title\">关于本网页"
-                + "<button class=\"mini\" onclick=\"loadCert()\">刷新</button></div>"
-                + "<div class=\"muted\">简易桌面内置网页后台 · 网页证书为 Mozilla CA 根证书包，"
-                + "用于本页发起的 HTTPS 请求与短信转发。</div>"
-                + "<div class=\"form\"><label>网页证书更新</label>"
-                + "<select id=\"certMode\" onchange=\"setCertMode(this.value)\">"
-                + "<option value=\"never\">从不更新</option>"
-                + "<option value=\"1\">1天</option>"
-                + "<option value=\"15\">15天</option>"
-                + "<option value=\"30\">30天</option>"
-                + "<option value=\"once\">一次更新（立即更新一次，之后不再自动）</option>"
-                + "</select></div>"
-                + "<div class=\"status-row\" style=\"margin-top:10px\">"
-                + "<button class=\"btn ghost\" onclick=\"updateCertOnce()\">立即更新一次</button>"
-                + "<span class=\"muted\" id=\"certState\" style=\"padding:0\">加载中…</span></div>"
-                + "<div class=\"info-grid\" id=\"certInfo\" style=\"margin-top:12px\"></div>"
-                + "<div class=\"muted\">更新包仅保存在本机应用目录，校验通过才替换，失败自动保留原证书。</div>"
-                + "<div class=\"status-row\" style=\"margin-top:12px\">"
-                + "<button class=\"btn ghost\" onclick=\"powerAction('reboot')\">重启设备</button>"
-                + "<button class=\"btn ghost\" onclick=\"powerAction('poweroff')\">关机设备</button>"
-                + "</div>"
-                + "<div class=\"muted\">重启约 1~2 分钟恢复；关机后设备直接断电，需重新插电开机。"
-                + "执行后本网页连接断开属正常现象。</div></div>"
-
-                + "<div class=\"panel\"><div class=\"panel-title\">软件更新"
-                + "<button class=\"mini\" onclick=\"loadUpdate()\">刷新</button></div>"
-                + "<div class=\"muted\" id=\"updateState\">当前版本：加载中…</div>"
-                + "<div class=\"form\"><label>更新源 / 镜像源（下载失败自动切换备用源）</label>"
-                + "<select id=\"updateMirror\" onchange=\"setUpdateMirror(this.value)\"></select></div>"
-                + "<div class=\"form\" id=\"updateCustomWrap\" style=\"display:none\">"
-                + "<label>自定义镜像前缀（拼在 GitHub 原始地址前，例如 https://gh-proxy.com/）</label>"
-                + "<input id=\"updateCustomPrefix\" placeholder=\"https://example.com/\">"
-                + "<div class=\"status-row\" style=\"margin-top:8px\">"
-                + "<button class=\"btn ghost\" onclick=\"saveUpdateCustom()\">保存镜像</button></div></div>"
-                + "<div class=\"status-row\" style=\"margin-top:10px\">"
-                + "<button class=\"btn\" onclick=\"checkUpdate()\">检测更新</button>"
-                + "<button class=\"btn ghost\" id=\"updateInstallBtn\" style=\"display:none\" onclick=\"installUpdate()\">下载并安装</button></div>"
-                + "<div class=\"muted\" id=\"updateProgress\" style=\"margin-top:8px\"></div>"
-                + "<div class=\"muted\" id=\"updateNotes\" style=\"white-space:pre-wrap;margin-top:6px\"></div>"
-                + "<div class=\"muted\">检查走 GitHub Releases（API 限流或失败时改用 releases/latest 重定向探测）；"
-                + "有 Root 时静默安装，无 Root 时调起系统安装界面。若桌面正在重启导致读取状态失败，稍等几秒刷新即可。</div></div>"
-                + "</div>"
-
-                // ---------- 第二页：WiFi ----------
-                + "<div id=\"page1\" style=\"display:none\">"
-                + "<div class=\"panel\"><div class=\"panel-title\">WiFi 模式</div>"
-                + "<div class=\"mode-btns\">"
-                + "<button class=\"mode-btn\" id=\"modeAp\" onclick=\"setMode('ap')\">热点模式"
-                + "<small>设备共享 4G 给其它设备</small></button>"
-                + "<button class=\"mode-btn\" id=\"modeSta\" onclick=\"setMode('sta')\">WiFi 模式"
-                + "<small>设备连接已有 WiFi 网络</small></button>"
-                + "</div>"
-                + "<div class=\"muted\">热点模式与 WiFi 模式互斥，切换会短暂断开当前网页连接。</div></div>"
-
-                + "<div class=\"panel\"><div class=\"panel-title\">WiFi 管理"
-                + "<button class=\"mini\" onclick=\"scanWifi()\">扫描</button></div>"
-                + "<div id=\"wifiList\"><div class=\"muted\">点击「扫描」查看附近 WiFi（WiFi 模式下可用）</div></div>"
-                + "</div>"
-
-                + "<div class=\"panel\"><div class=\"panel-title\">开机自动连接 WiFi"
-                + "<button class=\"mini\" onclick=\"loadAutoWifi()\">刷新</button></div>"
-                + "<div class=\"sw\"><div><div class=\"k\">自动连接</div><div class=\"v\" id=\"autoWifiState\">加载中…</div></div>"
-                + "<button class=\"switch\" id=\"autoWifiSw\" onclick=\"toggleAutoWifi()\"></button></div>"
-                + "<div class=\"form\">"
-                + "<label>WiFi 名称（SSID）</label><input id=\"autoWifiSsid\" placeholder=\"例如 MyHomeWiFi\">"
-                + "<div id=\"savedWifiChips\" class=\"saved-chips\"><div class=\"muted\">本机已保存的 WiFi 加载中…</div></div>"
-                + "<label>WiFi 密码</label><input id=\"autoWifiPwd\" type=\"password\" placeholder=\"WiFi 密码\">"
-                + "<label>安全类型</label><select id=\"autoWifiSec\">"
-                + "<option value=\"PSK\">WPA/WPA2（需要密码）</option>"
-                + "<option value=\"OPEN\">开放网络（无密码）</option>"
-                + "</select>"
-                + "<div class=\"status-row\" style=\"margin-top:14px\">"
-                + "<button class=\"btn\" onclick=\"saveAutoWifi()\">保存</button>"
-                + "<button class=\"btn ghost\" onclick=\"connectAutoWifiNow()\">立即连接</button></div>"
-                + "<div class=\"muted\" id=\"autoWifiInfo\" style=\"margin-top:8px\"></div>"
-                + "</div></div>"
-
-                + "<div class=\"panel\"><div class=\"panel-title\">USB 网络共享"
-                + "<button class=\"mini\" onclick=\"loadUsb()\">刷新</button></div>"
-                + "<div class=\"sw\"><div><div class=\"k\">开机自动开启</div><div class=\"v\" id=\"usbAutoState\">加载中…</div></div>"
-                + "<button class=\"switch\" id=\"usbAutoSw\" onclick=\"toggleUsbAuto()\"></button></div>"
-                + "<div class=\"status-row\" style=\"margin-top:10px\">"
-                + "<button class=\"btn\" onclick=\"usbToggle()\">立即开启 USB 网络</button></div>"
-                + "<div class=\"muted\" id=\"usbInfo\" style=\"margin-top:8px\"></div></div>"
-                + "</div>"
-
-                // ---------- 第三页：投屏 ----------
-                + "<div id=\"page2\" style=\"display:none\">"
-                + "<div class=\"panel\"><div class=\"panel-title\">网页投屏"
-                + "<span style=\"font-weight:400;font-size:12px;color:#9ca3af\" id=\"screenState\">未开始</span></div>"
-                + "<div class=\"status-row\" style=\"margin-bottom:10px\">"
-                + "<button class=\"btn\" id=\"screenBtn\" onclick=\"toggleScreen()\">开始投屏</button>"
-                + "<button class=\"btn ghost\" onclick=\"checkRoot()\">检测 Root</button></div>"
-                + "<div class=\"key-row\">"
-                + "<button class=\"key-btn\" onclick=\"sendKey(4)\">◀ 返回</button>"
-                + "<button class=\"key-btn\" onclick=\"sendKey(3)\">● 主页</button>"
-                + "<button class=\"key-btn\" onclick=\"sendKey(187)\">▣ 后台</button>"
-                + "</div>"
-                + "<div class=\"screen-box\" id=\"screenBox\">"
-                + "<img id=\"screenImg\" style=\"display:none\">"
-                + "<div class=\"screen-empty\" id=\"screenEmpty\">点击「开始投屏」后显示设备屏幕</div></div>"
-                + "<div class=\"muted\">点击画面=点击屏幕；桌面右键 / 移动端长按画面=弹出菜单；画面不会拖动。</div></div>"
-
-                + "<div class=\"panel\"><div class=\"panel-title\">投屏位置"
-                + "<button class=\"mini\" onclick=\"loadScreenConfig()\">刷新</button></div>"
-                + "<div class=\"key-row\">"
-                + "<button class=\"key-btn\" id=\"rotBtn\" onclick=\"toggleRotation()\">方向：竖屏</button>"
-                + "<button class=\"key-btn\" id=\"dispBtn\" onclick=\"toggleDisplay()\">屏幕：主屏</button>"
-                + "<button class=\"key-btn\" id=\"bgBtn\" onclick=\"toggleBackground()\">背景：深色</button>"
-                + "</div>"
-                + "<div class=\"muted\">横屏显示请选「横屏」；部分设备支持副屏（display 1）。设置立即生效。</div></div>"
-                + "</div>"
-
-                // ---------- 第四页：应用 ----------
-                + "<div id=\"page3\" style=\"display:none\">"
-                + "<div class=\"bar\"><span>已安装应用（" + count + "）· 点击图标即可启动</span>"
-                + "<button onclick=\"location.reload()\">刷新</button></div>"
-                + "<div class=\"grid\">" + cards + "</div>"
-                + "</div>"
-
-                // ---------- 第五页：短信 ----------
-                + "<div id=\"page4\" style=\"display:none\">"
-
-                // 发送短信
-                + "<div class=\"panel\"><div class=\"panel-title\">发送短信</div>"
-                + "<div class=\"form\">"
-                + "<label>收件号码</label><input id=\"sendPhone\" placeholder=\"手机号码\">"
-                + "<label>短信内容</label><textarea id=\"sendText\" placeholder=\"要发送的内容\"></textarea>"
-                + "<div class=\"status-row\" style=\"margin-top:14px\">"
-                + "<button class=\"btn\" onclick=\"sendSms()\">发送短信</button></div>"
-                + "</div></div>"
-
-                // 短信转发配置
-                + "<div class=\"panel\"><div class=\"panel-title\">短信转发"
-                + "<span style=\"font-weight:400;font-size:12px;color:#9ca3af\" id=\"smsEnabledState\"></span></div>"
-                + "<div class=\"sw\"><div><div class=\"k\">短信转发</div><div class=\"v\" id=\"smsState\">加载中…</div></div>"
-                + "<button class=\"switch\" id=\"smsSw\" onclick=\"toggleSms()\"></button></div>"
-
-                + "<div class=\"sw\"><div><div class=\"k\">本机号码隐藏</div>"
-                + "<div class=\"v\">转发内容不附带本机卡号（隐私/简洁）</div></div>"
-                + "<button class=\"switch\" id=\"hideLocalSw\" onclick=\"toggleHideLocal()\"></button></div>"
-
-                + "<div class=\"sw\"><div><div class=\"k\">来信号码脱敏</div>"
-                + "<div class=\"v\">转发时号码打码显示，如 138****1234</div></div>"
-                + "<button class=\"switch\" id=\"maskSenderSw\" onclick=\"toggleMaskSender()\"></button></div>"
-
-                + "<div class=\"form\">"
-                + "<label>推送渠道</label>"
-                + "<select id=\"chSelect\" onchange=\"pickChannel(this.value)\">"
-                + "<option value=\"bark\">Bark（iPhone 推送）</option>"
-                + "<option value=\"webhook\">自定义 Webhook</option>"
-                + "<option value=\"dingtalk\">钉钉群机器人</option>"
-                + "<option value=\"wecom\">企业微信机器人</option>"
-                + "<option value=\"email\">邮箱（SMTP）</option>"
-                + "<option value=\"sms\">转发到手机号</option>"
-                + "<option value=\"serverchan\">Server酱</option>"
-                + "<option value=\"telegram\">Telegram Bot</option>"
-                + "</select>"
-
-                + "<div id=\"f_bark\" class=\"ch-fields\">"
-                + "<label>Bark Key</label><input id=\"barkKey\" placeholder=\"Bark 推送密钥\">"
-                + "<label>Bark 服务器（可空，默认官方）</label><input id=\"barkServer\" placeholder=\"https://api.day.app\">"
-                + "</div>"
-
-                + "<div id=\"f_webhook\" class=\"ch-fields\">"
-                + "<label>Webhook URL</label><input id=\"webhookUrl\" placeholder=\"https://example.com/hook\">"
-                + "</div>"
-
-                + "<div id=\"f_dingtalk\" class=\"ch-fields\">"
-                + "<label>钉钉机器人 access_token</label><input id=\"dingtalkToken\" placeholder=\"粘贴机器人 Webhook 完整地址，或仅填 access_token 部分\">"
-                + "<label>加签密钥（可选，不填则不加签）</label><input id=\"dingtalkSecret\" placeholder=\"SEC 开头密钥\">"
-                + "</div>"
-
-                + "<div id=\"f_wecom\" class=\"ch-fields\">"
-                + "<label>企业微信机器人 key</label><input id=\"wecomKey\" placeholder=\"粘贴机器人 Webhook 完整地址，或仅填 key 部分\">"
-                + "</div>"
-
-                + "<div id=\"f_email\" class=\"ch-fields\">"
-                + "<label>SMTP 服务器</label><input id=\"emailHost\" placeholder=\"smtp.qq.com\">"
-                + "<label>端口</label><input id=\"emailPort\" placeholder=\"465\">"
-                + "<small style=\"color:#9ca3af\">端口 465 自动走 SSL；25/587 会自动升级 TLS（StartTLS），不用手动选</small>"
-                + "<label>发件邮箱</label><input id=\"emailUser\" placeholder=\"you@qq.com\">"
-                + "<label>授权码 / 密码</label><input id=\"emailPass\" type=\"password\" placeholder=\"SMTP 授权码（不是邮箱登录密码）\">"
-                + "<label>收件邮箱</label><input id=\"emailTo\" placeholder=\"target@example.com\">"
-                + "<small style=\"color:#9ca3af\">QQ/163 邮箱需在网页版「设置-账户」开启 SMTP 并获取授权码；多个收件人用逗号分隔</small>"
-                + "</div>"
-
-                + "<div id=\"f_sms\" class=\"ch-fields\">"
-                + "<label>转发目标手机号</label><input id=\"smsPhone\" placeholder=\"13800000000\">"
-                + "<small style=\"color:#9ca3af\">收到的短信会用本机 SIM 再发一条到该号码</small>"
-                + "</div>"
-
-                + "<div id=\"f_serverchan\" class=\"ch-fields\">"
-                + "<label>Server酱 SendKey</label><input id=\"serverchanKey\" placeholder=\"SCT 开头的 key\">"
-                + "</div>"
-
-                + "<div id=\"f_telegram\" class=\"ch-fields\">"
-                + "<label>Bot Token</label><input id=\"telegramToken\" placeholder=\"123456:ABC...\">"
-                + "<label>Chat ID</label><input id=\"telegramChatid\" placeholder=\"聊天 ID\">"
-                + "</div>"
-
-                + "<label>本机号码（可选）</label><input id=\"localNumber\" placeholder=\"留空则自动读取设备卡号\">"
-
-                + "<div class=\"status-row\" style=\"margin-top:14px\">"
-                + "<button class=\"btn\" onclick=\"saveSms()\">保存配置</button>"
-                + "<button class=\"btn ghost\" onclick=\"testSms()\">测试推送</button></div>"
-                + "</div></div>"
-
-                // 短信记录
-                + "<div class=\"panel\"><div class=\"panel-title\">短信记录"
-                + "<button class=\"mini\" onclick=\"loadSms()\">刷新</button></div>"
-                + "<div id=\"smsList\"><div class=\"muted\">暂无短信（收/发后自动显示，最多保留 200 条）</div></div></div>"
-                + "</div>"
-
-                // ---------- 右键菜单 ----------
-                + "<div class=\"ctx-menu\" id=\"ctxMenu\">"
-                + "<div onclick=\"sendKey(4)\">◀ 返回键</div>"
-                + "<div onclick=\"sendKey(3)\">● 主页键</div>"
-                + "<div onclick=\"sendKey(187)\">▣ 后台任务</div>"
-                + "<div onclick=\"refreshScreen()\">刷新画面</div>"
-                + "</div>"
-
-                + "<div id=\"toast\"></div>"
-                + "<script>"
-                + "var PAGES=5;"
-                + "var screenTimer=null,screenRunning=false;"
-                + "var touchStart=null,longPressTimer=null;"
-                + "var screenCfg={display:0,rotation:0,background:true};"
-                + "function toast(t){var e=document.getElementById('toast');e.textContent=t;"
-                + "e.style.opacity=1;clearTimeout(e._t);e._t=setTimeout(function(){e.style.opacity=0},2600)}"
-                + "function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;')"
-                + ".replace(/>/g,'&gt;').replace(/\"/g,'&quot;')}"
-                + "function showTab(i){"
-                + "for(var n=0;n<PAGES;n++){"
-                + "document.getElementById('page'+n).style.display=(n===i?'block':'none');"
-                + "document.getElementById('tab'+n).className='tab'+(n===i?' active':'')}}"
-                + "function setSw(btn,on){if(btn)btn.className='switch'+(on?' on':'')}"
-                + "function sigBar(l){var p=Math.max(0,Math.min(4,Math.round(l)));"
-                + "var s='';for(var i=0;i<4;i++){s+=(i<p?'▮':'▯')}return s}"
-                + "function cell(k,v){return '<div class=\"cell\"><b>'+esc(k)+'</b><span>'+esc(v)+'</span></div>'}"
-                + "async function loadDevice(){"
-                + "try{var d=await (await fetch('/device')).json();"
-                + "var sig=(d.signalDbm===null)?'无信号':(d.signalDbm+' dBm · '+sigBar(d.signalLevel));"
-                + "var h=cell('信号强度',sig)+cell('网络制式',d.networkType)+cell('运营商',d.operator)"
-                + "+cell('VoLTE',d.volte||'未知')"
-                + "+cell('IMEI',d.imei)+cell('WiFi SSID',d.ssid)+cell('MAC 地址',d.mac)"
-                + "+cell('设备型号',d.model)+cell('Android 版本',d.android)"
-                + "+cell('Root 权限',d.root?'已获取':'未获取')+cell('Magisk 版本',d.magisk)"
-                + "+cell('飞行模式',d.airplaneMode?'已开启':'已关闭')"
-                + "+cell('无障碍服务',d.accessibilityEnabled?'已开启':'未开启');"
-                + "document.getElementById('deviceInfo').innerHTML=h;"
-                + "var about=cell('基带版本',d.baseband)+cell('设备型号',d.model)+cell('厂商',d.manufacturer)"
-                + "+cell('硬件平台',d.hardware)+cell('内核版本',d.kernel)+cell('Android 版本',d.android)"
-                + "+cell('设备类别（APK 识别）',d.deviceLabel||'未知')"
-                + "+cell('VoLTE 检测',(d.volte||'未知')+'（'+(d.volteDetail||'')+'）');"
-                + "document.getElementById('aboutInfo').innerHTML=about;"
-                + "setSw(document.getElementById('wifiSw'),d.wifiEnabled);"
-                + "setSw(document.getElementById('dataSw'),d.dataEnabled);"
-                + "setSw(document.getElementById('dataAutoSw'),d.dataAuto);"
-                + "setSw(document.getElementById('apSw'),d.wifiApEnabled);"
-                + "setSw(document.getElementById('stayonSw'),d.screenAlwaysOn);"
-                + "setSw(document.getElementById('airplaneSw'),d.airplaneMode);"
-                + "setSw(document.getElementById('autocloseSw'),d.autoCloseAirplane);"
-                + "document.getElementById('wifiState').textContent=d.wifiEnabled?('已连接 '+(d.ssid||'')):'已关闭';"
-                + "document.getElementById('dataState').textContent=d.dataEnabled?'已开启':'已关闭';"
-                + "document.getElementById('dataAutoState').textContent=d.dataAuto?'已开启':'已关闭';"
-                + "document.getElementById('apState').textContent=d.wifiApEnabled?'已开启':'已关闭';"
-                + "document.getElementById('stayonState').textContent=d.screenAlwaysOn?'已常亮':'系统默认';"
-                + "document.getElementById('airplaneState').textContent=d.airplaneMode?'已开启':'已关闭';"
-                + "document.getElementById('autocloseState').textContent=autoCloseText(d.autoCloseAirplane,d.autoCloseUserSet,d.deviceLabel);"
-                + "var rb=document.getElementById('rootBadge');"
-                + "rb.className='badge '+(d.root?'ok':'no');rb.textContent=d.root?'已获取 Root 权限':'未获取 Root 权限';"
-                + "document.getElementById('modeAp').className='mode-btn'+(d.wifiApEnabled?' active':'');"
-                + "document.getElementById('modeSta').className='mode-btn'+(!d.wifiApEnabled?' active':'');"
-                + "document.getElementById('simSlot0').className='mode-btn'+(d.simSlot===0?' active':'');"
-                + "document.getElementById('simSlot1').className='mode-btn'+(d.simSlot===1?' active':'');"
-                + "document.getElementById('simState').textContent='当前卡：'+(d.simSlot===0?'卡一（外置）':(d.simSlot===1?'卡二（内置）':'未知'))}"
-                + "catch(e){document.getElementById('deviceInfo').innerHTML='<div class=\"muted\">读取失败</div>'}}"
-                + "async function toggleWifi(){var b=document.getElementById('wifiSw');"
-                + "try{var w=await (await fetch('/wifi/toggle')).json();setSw(b,w.enabled);"
-                + "document.getElementById('wifiState').textContent=w.enabled?('已连接 '+(w.ssid||'')):'已关闭';"
-                + "toast(w.enabled?'WiFi 已开启':'WiFi 已关闭')}catch(e){toast('操作失败')}}"
-                + "async function toggleData(){var b=document.getElementById('dataSw');"
-                + "try{var d=await (await fetch('/data/toggle')).json();setSw(b,d.enabled);"
-                + "document.getElementById('dataState').textContent=d.enabled?'已开启':'已关闭';"
-                + "toast(d.enabled?'数据已开启':'数据已关闭')}catch(e){toast('操作失败')}}"
-                + "async function toggleDataAuto(){var b=document.getElementById('dataAutoSw');"
-                + "var cur=b.className.indexOf('on')>=0;"
-                + "try{var d=await (await fetch('/data/auto?on='+(!cur))).json();"
-                + "setSw(b,d.auto);document.getElementById('dataAutoState').textContent=d.auto?'已开启':'已关闭';"
-                + "toast(d.auto?'已开启自动关流量':'已关闭自动关流量')}catch(e){toast('操作失败')}}"
-                + "async function toggleAp(){var b=document.getElementById('apSw');"
-                + "toast('切换热点中…');"
-                + "try{var d=await (await fetch('/wifi/ap/toggle')).json();setSw(b,d.enabled);"
-                + "document.getElementById('apState').textContent=d.enabled?'已开启':'已关闭';"
-                + "toast(d.enabled?'热点已开启':'热点已关闭');setTimeout(loadDevice,1200)}"
-                + "catch(e){toast('操作失败')}}"
-                + "async function toggleStayOn(){var b=document.getElementById('stayonSw');"
-                + "var cur=b.className.indexOf('on')>=0;"
-                + "toast(cur?'关闭常亮中…':'开启常亮中…');"
-                + "try{var d=await (await fetch('/screen/stayon?on='+(!cur))).json();setSw(b,d.alwaysOn);"
-                + "document.getElementById('stayonState').textContent=d.alwaysOn?'已常亮':'系统默认';"
-                + "toast(d.alwaysOn?'已强制常亮':'已恢复系统默认')}catch(e){toast('操作失败')}}"
-                + "async function toggleAirplane(){var b=document.getElementById('airplaneSw');"
-                + "var cur=b.className.indexOf('on')>=0;"
-                + "toast(cur?'关闭飞行模式中…':'开启飞行模式中…');"
-                + "try{var d=await (await fetch('/airplane/toggle')).json();"
-                + "setSw(b,d.on);document.getElementById('airplaneState').textContent=d.on?'已开启':'已关闭';"
-                + "toast(d.on?'飞行模式已开启':'飞行模式已关闭');if(!d.ok)toast(d.msg||'')}"
-                + "catch(e){toast('操作失败')}}"
-                + "function autoCloseText(auto,userSet,label){"
-                + "if(auto)return userSet?'已开启 · 手动':'已开启 · 设备默认';"
-                + "return userSet?'已关闭 · 手动':'已关闭 · '+(label||'非纸盒设备')+' 默认'}"
-                + "async function toggleAutoClose(){var b=document.getElementById('autocloseSw');"
-                + "var cur=b.className.indexOf('on')>=0;"
-                + "try{var d=await (await fetch('/airplane/autoclose?on='+(!cur))).json();"
-                + "setSw(b,d.autoClose);document.getElementById('autocloseState').textContent=autoCloseText(d.autoClose,d.autoCloseUserSet,d.deviceLabel);"
-                + "toast(d.autoClose?'已开启自动关闭':'已关闭自动关闭')}catch(e){toast('操作失败')}}"
-                + "async function loadSms(){var box=document.getElementById('smsList');"
-                + "try{var d=await (await fetch('/sms/list')).json();"
-                + "if(!d.length){box.innerHTML='<div class=\"muted\">暂无短信（收/发后自动显示，最多保留 200 条）</div>';return}"
-                + "var h='';"
-                + "for(var i=0;i<d.length;i++){var s=d[i];var isSend=s.type==='send';"
-                + "var tag=isSend?'<span class=\"tag ok\">已发出</span>':"
-                + "'<span class=\"tag '+(s.pushed?'ok':'no')+'\">'+(s.pushed?'已推送':'未推送')+'</span>';"
-                + "h+='<div class=\"sms-item\"><div class=\"head\"><span class=\"from\">'"
-                + "+(isSend?'发 → ':'收 ← ')+esc(s.from||'未知号码')+'</span>'"
-                + "+'<span class=\"time\">'+esc(s.time)+'</span></div>'"
-                + "+'<div class=\"body\">'+esc(s.body)+'</div>'+tag+'</div>'}"
-                + "box.innerHTML=h}catch(e){box.innerHTML='<div class=\"muted\">读取失败</div>'}}"
-                + "async function loadSmsConfig(){try{var d=await (await fetch('/sms/config')).json();"
-                + "setSw(document.getElementById('smsSw'),d.enabled);"
-                + "setSw(document.getElementById('hideLocalSw'),d.hideLocal);"
-                + "setSw(document.getElementById('maskSenderSw'),d.maskSender);"
-                + "document.getElementById('smsState').textContent=d.enabled?'已开启':'已关闭';"
-                + "document.getElementById('smsEnabledState').textContent=d.enabled?'· 已开启':'· 已关闭';"
-                + "var sv=function(id,v){var e=document.getElementById(id);if(e)e.value=v||''};"
-                + "sv('barkKey',d.barkKey);sv('barkServer',d.barkServer);sv('webhookUrl',d.webhookUrl);"
-                + "sv('dingtalkToken',d.dingtalkToken);sv('dingtalkSecret',d.dingtalkSecret);"
-                + "sv('wecomKey',d.wecomKey);sv('emailHost',d.emailHost);sv('emailPort',d.emailPort);"
-                + "sv('emailUser',d.emailUser);sv('emailPass',d.emailPass);"
-                + "sv('emailTo',d.emailTo);sv('smsPhone',d.smsPhone);sv('serverchanKey',d.serverchanKey);"
-                + "sv('telegramToken',d.telegramToken);sv('telegramChatid',d.telegramChatid);"
-                + "sv('localNumber',d.localNumber);"
-                + "pickChannel(d.channel||'bark')"
-                + "}catch(e){}}"
-                + "function pickChannel(c){var ids=['bark','webhook','dingtalk','wecom','email','sms','serverchan','telegram'];"
-                + "for(var i=0;i<ids.length;i++){var el=document.getElementById('f_'+ids[i]);"
-                + "if(el)el.style.display=(ids[i]===c?'block':'none')}"
-                + "var s=document.getElementById('chSelect');if(s)s.value=c}"
-                + "async function saveSms(){var ch=document.getElementById('chSelect').value;"
-                + "var g=function(id){var e=document.getElementById(id);return e?e.value:''};"
-                + "var q='channel='+ch"
-                + "+'&barkKey='+encodeURIComponent(g('barkKey'))+'&barkServer='+encodeURIComponent(g('barkServer'))"
-                + "+'&webhookUrl='+encodeURIComponent(g('webhookUrl'))"
-                + "+'&dingtalkToken='+encodeURIComponent(g('dingtalkToken'))+'&dingtalkSecret='+encodeURIComponent(g('dingtalkSecret'))"
-                + "+'&wecomKey='+encodeURIComponent(g('wecomKey'))"
-                + "+'&emailHost='+encodeURIComponent(g('emailHost'))+'&emailPort='+encodeURIComponent(g('emailPort'))"
-                + "+'&emailUser='+encodeURIComponent(g('emailUser'))"
-                + "+'&emailPass='+encodeURIComponent(g('emailPass'))+'&emailTo='+encodeURIComponent(g('emailTo'))"
-                + "+'&smsPhone='+encodeURIComponent(g('smsPhone'))+'&serverchanKey='+encodeURIComponent(g('serverchanKey'))"
-                + "+'&telegramToken='+encodeURIComponent(g('telegramToken'))+'&telegramChatid='+encodeURIComponent(g('telegramChatid'))"
-                + "+'&localNumber='+encodeURIComponent(g('localNumber'))"
-                + "+'&hideLocal='+(document.getElementById('hideLocalSw').className.indexOf('on')>=0)"
-                + "+'&maskSender='+(document.getElementById('maskSenderSw').className.indexOf('on')>=0);"
-                + "try{var r=await (await fetch('/sms/save?'+q)).json();toast(r.ok?'配置已保存':'保存失败')}catch(e){toast('保存失败')}}"
-                + "async function testSms(){toast('正在发送测试推送…');"
-                + "try{var r=await (await fetch('/sms/test')).json();toast(r.msg||'已发送')}catch(e){toast('测试失败')}}"
-                + "async function toggleSms(){var b=document.getElementById('smsSw');"
-                + "var cur=b.className.indexOf('on')>=0;"
-                + "try{var d=await (await fetch('/sms/toggle?on='+(!cur))).json();"
-                + "setSw(b,d.enabled);document.getElementById('smsState').textContent=d.enabled?'已开启':'已关闭';"
-                + "document.getElementById('smsEnabledState').textContent=d.enabled?'· 已开启':'· 已关闭';"
-                + "toast(d.enabled?'短信转发已开启':'短信转发已关闭')}catch(e){toast('操作失败')}}"
-                + "async function toggleHideLocal(){var b=document.getElementById('hideLocalSw');"
-                + "var cur=b.className.indexOf('on')>=0;"
-                + "try{var d=await (await fetch('/sms/hidelocal?on='+(!cur))).json();"
-                + "setSw(b,d.hideLocal);toast(d.hideLocal?'已开启本机号码隐藏':'已关闭本机号码隐藏')}catch(e){toast('操作失败')}}"
-                + "async function toggleMaskSender(){var b=document.getElementById('maskSenderSw');"
-                + "var cur=b.className.indexOf('on')>=0;"
-                + "try{var d=await (await fetch('/sms/masksender?on='+(!cur))).json();"
-                + "setSw(b,d.maskSender);toast(d.maskSender?'已开启来信号码脱敏':'已关闭来信号码脱敏')}catch(e){toast('操作失败')}}"
-                + "async function sendSms(){var p=document.getElementById('sendPhone').value.trim();"
-                + "var t=document.getElementById('sendText').value.trim();"
-                + "if(!p||!t){toast('请填写收件号码和内容');return}"
-                + "toast('正在发送…');"
-                + "try{var r=await (await fetch('/sms/send?phone='+encodeURIComponent(p)+'&text='+encodeURIComponent(t))).json();"
-                + "toast(r.msg||'已发送');if(r.ok){document.getElementById('sendText').value='';loadSms()}}"
-                + "catch(e){toast('发送失败')}}"
-                + "async function loadSim(){"
-                + "try{var d=await (await fetch('/sim/current')).json();"
-                + "document.getElementById('simSlot0').className='mode-btn'+(d.slot===0?' active':'');"
-                + "document.getElementById('simSlot1').className='mode-btn'+(d.slot===1?' active':'');"
-                + "document.getElementById('simState').textContent='当前卡：'+(d.slot===0?'卡一（外置）':(d.slot===1?'卡二（内置）':'未知'))+' · 卡状态：'+d.state;"
-                + "}catch(e){document.getElementById('simState').textContent='读取失败'}}"
-                + "async function switchSim(slot){toast('切卡中，请耐心等待…');"
-                + "try{var r=await (await fetch('/sim/switch?slot='+slot)).json();toast(r.msg||'已提交');"
-                + "setTimeout(loadSim,3000)}catch(e){toast('切卡请求失败')}}"
-                + "async function loadSimAuto(){"
-                + "try{var d=await (await fetch('/sim/auto')).json();"
-                + "setSw(document.getElementById('simAutoSw'),d.auto);"
-                + "document.getElementById('simAutoState').textContent=d.auto?'已开启':'已关闭'}"
-                + "catch(e){}}"
-                + "async function toggleSimAuto(){var b=document.getElementById('simAutoSw');"
-                + "var cur=b.className.indexOf('on')>=0;"
-                + "try{var d=await (await fetch('/sim/auto?on='+(!cur))).json();"
-                + "setSw(b,d.auto);document.getElementById('simAutoState').textContent=d.auto?'已开启':'已关闭';"
-                + "toast(d.auto?'已开启开机自动切外置卡':'已关闭开机自动切外置卡')}catch(e){toast('操作失败')}}"
-                + "async function loadNetMode(){"
-                + "try{var d=await (await fetch('/netmode/state')).json();"
-                + "var box=document.getElementById('netmodeBtns');var html='';"
-                + "(d.modes||[]).forEach(function(m){"
-                + "html+='<button class=\"mode-btn'+(m.active?' active':'')+'\" onclick=\"setNetMode(\\''+m.key+'\\')\">'+m.label+'</button>';});"
-                + "box.innerHTML=html;"
-                + "document.getElementById('netmodeState').textContent='当前模式：'+d.label;"
-                + "}catch(e){document.getElementById('netmodeState').textContent='读取失败'}}"
-                + "async function setNetMode(key){toast('"
-                + "切换网络模式中，基带会重新搜网…"
-                + "');"
-                + "var b=(typeof event!=='undefined'&&event.target)?event.target:null;if(b)b.disabled=true;"
-                + "try{var r=await (await fetch('/netmode/set?key='+key)).json();"
-                + "toast(r.ok?((r.msg||'已生效')+'：'+r.label):(r.msg||'切换失败'));"
-                + "setTimeout(loadNetMode,2500)}catch(e){toast('切换请求失败')}"
-                + "finally{if(b)b.disabled=false}}"
-                + "async function loadCert(){"
-                + "try{var d=await (await fetch('/cert/state')).json();"
-                + "var sel=document.getElementById('certMode');"
-                + "(d.modes||[]).forEach(function(m){"
-                + "var o=null;for(var i=0;i<sel.options.length;i++){"
-                + "if(sel.options[i].value===m.value)o=sel.options[i];}"
-                + "if(!o){o=document.createElement('option');o.value=m.value;sel.add(o);}"
-                + "o.text=(m.value==='once')?'一次更新（立即更新一次，之后不再自动）':m.label;});"
-                + "sel.value=d.mode;"
-                + "document.getElementById('certState').textContent="
-                + "d.updating?'正在更新证书…':d.lastResult;"
-                + "document.getElementById('certInfo').innerHTML="
-                + "cell('当前证书包',d.source)+cell('发布日期',d.bundleDate)"
-                + "+cell('根证书',d.count+' 张')+cell('上次更新',d.lastUpdate)"
-                + "+cell('下次检查',d.nextCheck)+cell('HTTPS 自检',d.test);"
-                + "if(d.updating)setTimeout(loadCert,2000);"
-                + "}catch(e){document.getElementById('certState').textContent='读取失败'}}"
-                + "async function setCertMode(v){"
-                + "try{var r=await (await fetch('/cert/mode?value='+encodeURIComponent(v))).json();"
-                + "toast(r.msg);setTimeout(loadCert,1500)}catch(e){toast('设置失败')}}"
-                + "async function updateCertOnce(){"
-                + "try{var r=await (await fetch('/cert/update')).json();toast(r.msg);"
-                + "setTimeout(loadCert,1500)}catch(e){toast('更新请求失败')}}"
-                + "var updateInfo=null,updateTimer=null;"
-                + "function renderUpdateState(d){"
-                + "var cur=d.currentVersion||'';var st=document.getElementById('updateState');"
-                + "if(!st)return;var info=d.info||updateInfo;"
-                + "if(d.state==='downloading'||d.state==='verifying'){"
-                + "var pct=d.total>0?Math.floor(d.done*100/d.total):d.progress;"
-                + "st.textContent='当前版本：v'+cur+' · '+(d.message||'正在下载…')+(pct>=0?(' '+pct+'%'):'');}"
-                + "else if(d.state==='installing'){st.textContent='当前版本：v'+cur+' · '+(d.message||'正在安装…');}"
-                + "else if(d.state==='error'){st.textContent='当前版本：v'+cur+' · '+(d.message||'操作失败');}"
-                + "else{st.textContent='当前版本：v'+cur+' · 更新源：'+(d.mirrorLabel||'自动');}"
-                + "var sel=document.getElementById('updateMirror');"
-                + "if(sel&&d.mirrors){if(!sel.options.length){d.mirrors.forEach(function(m){"
-                + "var o=document.createElement('option');o.value=m.id;o.text=m.label;sel.add(o);});}"
-                + "sel.value=d.mirror||'auto';}"
-                + "var cw=document.getElementById('updateCustomWrap');"
-                + "if(cw)cw.style.display=(d.mirror==='custom')?'block':'none';"
-                + "var cp=document.getElementById('updateCustomPrefix');"
-                + "if(cp&&document.activeElement!==cp)cp.value=d.customPrefix||'';"
-                + "var pr=document.getElementById('updateProgress');"
-                + "if(pr)pr.textContent=(d.message&&d.state!=='idle')?d.message:'';"
-                + "if(info){var btn=document.getElementById('updateInstallBtn');"
-                + "if(btn)btn.style.display=(info.hasUpdate&&d.state!=='downloading'&&d.state!=='verifying'&&d.state!=='installing')?'inline-block':'none';"
-                + "var nt=document.getElementById('updateNotes');"
-                + "if(nt){if(info.hasUpdate){nt.textContent='发现新版本 v'+(info.latestVersion||'')+' · 来源：'+(info.source||'')+(info.publishedAt?(' · '+info.publishedAt):'')+(info.notes?('\\n'+info.notes):'');}"
-                + "else if(info.ok){nt.textContent='已是最新版本（来源：'+(info.source||'')+'）';}else{nt.textContent='';}}}}"
-                + "async function loadUpdate(){"
-                + "try{var d=await (await fetch('/update/state')).json();"
-                + "if(d.info)updateInfo=d.info;renderUpdateState(d);clearTimeout(updateTimer);"
-                + "if(d.state==='downloading'||d.state==='verifying'||d.state==='installing'){updateTimer=setTimeout(loadUpdate,1500);}"
-                + "}catch(e){var st=document.getElementById('updateState');"
-                + "if(st)st.textContent='状态读取失败（若正在安装，桌面重启后刷新页面即可）';}}"
-                + "async function checkUpdate(){"
-                + "var st=document.getElementById('updateState');if(st)st.textContent='正在检测更新…';"
-                + "toast('正在检查更新…');"
-                + "try{var info=await (await fetch('/update/check')).json();updateInfo=info;"
-                + "if(!info.ok){toast('检测失败：'+(info.error||'网络不可用'));}"
-                + "else if(info.hasUpdate){toast('发现新版本 v'+info.latestVersion);}"
-                + "else{toast('已是最新版本 v'+info.currentVersion);}"
-                + "loadUpdate();}catch(e){toast('检测请求失败');loadUpdate();}}"
-                + "async function installUpdate(){"
-                + "if(!updateInfo||!updateInfo.hasUpdate){toast('请先检测更新');return;}"
-                + "toast('开始下载更新…');"
-                + "try{var r=await (await fetch('/update/install')).json();toast(r.msg||'');loadUpdate();}"
-                + "catch(e){toast('请求失败');loadUpdate();}}"
-                + "async function setUpdateMirror(v){"
-                + "try{var r=await (await fetch('/update/mirror?id='+encodeURIComponent(v))).json();"
-                + "toast(r.ok?'已切换更新源：'+(r.mirrorLabel||v):'设置失败');loadUpdate();}"
-                + "catch(e){toast('设置失败');}}"
-                + "async function saveUpdateCustom(){"
-                + "var el=document.getElementById('updateCustomPrefix');var v=el?el.value:'';"
-                + "try{var r=await (await fetch('/update/custom?prefix='+encodeURIComponent(v))).json();"
-                + "toast(r.msg||'');loadUpdate();}catch(e){toast('保存失败');}}"
-                + "async function loadAdb(){"
-                + "try{var d=await (await fetch('/adb/state')).json();"
-                + "setSw(document.getElementById('adbSw'),d.enabled);"
-                + "setSw(document.getElementById('adbAutoSw'),d.auto);"
-                + "document.getElementById('adbState').textContent=d.enabled?(d.listening?('已开启 · 端口 '+d.port):'已开启 · 端口未监听(重启adbd中)'):'已关闭';"
-                + "document.getElementById('adbAutoState').textContent=d.auto?'已开启':'已关闭';"
-                + "var ips=d.ips||[];"
-                + "var addr=ips.map(function(ip){return ip+':'+d.port}).join('  ');"
-                + "document.getElementById('adbInfo').textContent=d.enabled?"
-                + "('连接地址：'+(addr||'未知')+'  · 手机需与设备同一网络(连设备热点)，再用「甲壳虫 ADB」输入该地址'):"
-                + "'开启后，手机连上设备热点、用「甲壳虫 ADB 助手」输入地址即可连接/投屏';"
-                + "}catch(e){document.getElementById('adbInfo').textContent='读取失败'}}"
-                + "async function toggleAdb(){var b=document.getElementById('adbSw');"
-                + "var cur=b.className.indexOf('on')>=0;toast(cur?'关闭无线 ADB 中…':'开启无线 ADB 中…');"
-                + "try{var d=await (await fetch('/adb/toggle')).json();setSw(b,d.enabled);"
-                + "loadAdb();toast(d.enabled?'无线 ADB 已开启':'无线 ADB 已关闭')}catch(e){toast('操作失败')}}"
-                + "async function toggleAdbAuto(){var b=document.getElementById('adbAutoSw');"
-                + "var cur=b.className.indexOf('on')>=0;"
-                + "try{var d=await (await fetch('/adb/auto?on='+(!cur))).json();"
-                + "setSw(b,d.auto);document.getElementById('adbAutoState').textContent=d.auto?'已开启':'已关闭';"
-                + "toast(d.auto?'已开启开机自动':'已关闭开机自动')}catch(e){toast('操作失败')}}"
-                + "function applyScreenCfg(){var img=document.getElementById('screenImg');"
-                + "var box=document.getElementById('screenBox');"
-                + "if(img)img.style.transform=screenCfg.rotation?'rotate('+screenCfg.rotation+'deg)':'none';"
-                + "if(box)box.style.background=screenCfg.background?'#0f172a':'#ffffff'}"
-                + "function updateScreenCfgUi(){"
-                + "document.getElementById('rotBtn').textContent='方向：'+(screenCfg.rotation?'横屏':'竖屏');"
-                + "document.getElementById('dispBtn').textContent='屏幕：'+(screenCfg.display?'副屏':'主屏');"
-                + "document.getElementById('bgBtn').textContent='背景：'+(screenCfg.background?'深色':'浅色');"
-                + "applyScreenCfg()}"
-                + "async function saveScreenCfg(){"
-                + "try{await fetch('/screen/config/save?display='+screenCfg.display"
-                + "+'&rotation='+screenCfg.rotation+'&background='+(screenCfg.background?1:0))}catch(e){}}"
-                + "async function loadScreenConfig(){try{var d=await (await fetch('/screen/config')).json();"
-                + "screenCfg=d;updateScreenCfgUi()}catch(e){}}"
-                + "function toggleRotation(){screenCfg.rotation=screenCfg.rotation?0:90;updateScreenCfgUi();"
-                + "saveScreenCfg();toast(screenCfg.rotation?'已切换横屏':'已切换竖屏')}"
-                + "function toggleDisplay(){screenCfg.display=screenCfg.display?0:1;updateScreenCfgUi();"
-                + "saveScreenCfg();toast(screenCfg.display?'已切换副屏':'已切换主屏')}"
-                + "function toggleBackground(){screenCfg.background=!screenCfg.background;updateScreenCfgUi();"
-                + "saveScreenCfg();toast(screenCfg.background?'已启用深色背景':'已启用浅色背景')}"
-                + "async function loadAutoWifi(){try{var d=await (await fetch('/wifi/autoconnect')).json();"
-                + "setSw(document.getElementById('autoWifiSw'),d.enabled);"
-                + "document.getElementById('autoWifiState').textContent=d.enabled?'已开启':'已关闭';"
-                + "var g=function(id,v){var e=document.getElementById(id);if(e)e.value=v||''};"
-                + "g('autoWifiSsid',d.ssid);g('autoWifiPwd',d.pwd);g('autoWifiSec',d.sec);"
-                + "document.getElementById('autoWifiInfo').textContent=d.connected"
-                + "?('当前已连接：'+d.connected):(d.ssid?('目标热点：'+d.ssid+' · 未连接'):'请填写目标热点信息');"
-                + "try{var sv=await (await fetch('/wifi/saved')).json();var ss=sv.saved||[];"
-                + "var cb=document.getElementById('savedWifiChips');"
-                + "if(!ss.length){cb.innerHTML='<div class=\"muted\">本机暂无已保存的 WiFi</div>'}"
-                + "else{var ch='<span class=\"chip-lbl\">本机已保存：</span>';"
-                + "for(var i=0;i<ss.length;i++){ch+='<button class=\"chip\" onclick=\"pickSaved(this)\" data-ssid=\"'+esc(ss[i].ssid)+'\" data-sec=\"'+ss[i].sec+'\">'+esc(ss[i].ssid)+'</button>'}"
-                + "cb.innerHTML=ch}"
-                + "}catch(e){}"
-                + "}catch(e){}}"
-                + "async function toggleAutoWifi(){var b=document.getElementById('autoWifiSw');"
-                + "var cur=b.className.indexOf('on')>=0;var next=!cur;"
-                + "setSw(b,next);document.getElementById('autoWifiState').textContent=next?'已开启':'已关闭';"
-                + "try{await fetch('/wifi/autoconnect/save?enabled='+(next?1:0));"
-                + "toast(next?'已开启自动连接':'已关闭自动连接');loadAutoWifi()}"
-                + "catch(e){setSw(b,cur);document.getElementById('autoWifiState').textContent=cur?'已开启':'已关闭';"
-                + "toast('操作失败')}}"
-                + "async function saveAutoWifi(){var g=function(id){var e=document.getElementById(id);return e?e.value:''};"
-                + "var ssid=g('autoWifiSsid').trim();"
-                + "if(!ssid){toast('请填写 WiFi 名称');return}"
-                + "try{await fetch('/wifi/autoconnect/save?ssid='+encodeURIComponent(ssid)"
-                + "+'&pwd='+encodeURIComponent(g('autoWifiPwd'))+'&sec='+g('autoWifiSec'));"
-                + "toast('已保存');loadAutoWifi()}catch(e){toast('保存失败')}}"
-                + "async function connectAutoWifiNow(){toast('正在连接…');"
-                + "try{var r=await (await fetch('/wifi/autoconnect/connect')).json();toast(r.msg||'已提交');"
-                + "setTimeout(loadAutoWifi,3000)}catch(e){toast('连接失败')}}"
-                + "async function loadUsb(){try{var d=await (await fetch('/usb/state')).json();"
-                + "setSw(document.getElementById('usbAutoSw'),d.auto);"
-                + "document.getElementById('usbAutoState').textContent=d.auto?'已开启':'已关闭';"
-                + "document.getElementById('usbInfo').textContent=d.enabled"
-                + "?'USB 网络已连接电脑':'USB 网络未连接（开机将自动开启）'}"
-                + "catch(e){}}"
-                + "async function toggleUsbAuto(){var b=document.getElementById('usbAutoSw');"
-                + "var cur=b.className.indexOf('on')>=0;"
-                + "try{await fetch('/usb/auto?on='+(!cur));loadUsb();"
-                + "toast(cur?'已关闭开机自动开启 USB 网络':'已开启开机自动开启 USB 网络')}catch(e){toast('操作失败')}}"
-                + "async function usbToggle(){toast('正在开启 USB 网络共享…');"
-                + "try{var r=await (await fetch('/usb/toggle')).json();toast(r.msg||'已提交');"
-                + "setTimeout(loadUsb,4000)}catch(e){toast('操作失败')}}"
-                + "async function setMode(mode){toast('切换模式中…');"
-                + "try{var r=await (await fetch('/wifi/mode?mode='+mode)).json();toast(r.msg||'完成');"
-                + "setTimeout(loadDevice,1500)}catch(e){toast('切换失败')}}"
-                + "async function scanWifi(){var box=document.getElementById('wifiList');"
-                + "box.innerHTML='<div class=\"muted\">扫描中…</div>';"
-                + "try{var d=await (await fetch('/wifi/scan')).json();var ns=d.networks||[];"
-                + "if(!ns.length){box.innerHTML='<div class=\"muted\">未发现 WiFi（请确认定位权限已开启）</div>';return}"
-                + "ns.sort(function(a,b){if(a.saved!=b.saved)return a.saved?-1:1;return b.level-a.level});"
-                + "var h='';"
-                + "for(var i=0;i<ns.length;i++){var n=ns[i];"
-                + "h+='<div class=\"wifi-item\"><div class=\"ssid\">'+esc(n.ssid)"
-                + "+(n.saved?' <span class=\"badge ok\">已保存</span>':'')"
-                + "+'<span class=\"sig\">'+sigBar(Math.round((n.level+100)/20))+' '+n.level+'dBm</span></div>'"
-                + "+'<div><span class=\"sec\">'+n.sec+'</span>'"
-                + "+'<button class=\"pick\" onclick=\"pickSaved(this)\" data-ssid=\"'+esc(n.ssid)+'\" data-sec=\"'+n.sec+'\">选定</button>'"
-                + "+'<button class=\"go\" onclick=\"connectWifi(this)\" data-ssid=\"'+esc(n.ssid)+'\" data-sec=\"'+n.sec+'\">连接</button></div></div>'}"
-                + "box.innerHTML=h"
-                + "}catch(e){box.innerHTML='<div class=\"muted\">扫描失败</div>'}}"
-                + "function pickSaved(btn){var ssid=btn.getAttribute('data-ssid');var sec=btn.getAttribute('data-sec');"
-                + "var e=document.getElementById('autoWifiSsid');if(e)e.value=ssid;"
-                + "var s=document.getElementById('autoWifiSec');if(s&&sec)s.value=sec;"
-                + "toast('已选定 '+ssid+'，请填写密码后点「保存」')}"
-                + "async function connectWifi(btn){var ssid=btn.getAttribute('data-ssid');"
-                + "var sec=btn.getAttribute('data-sec');var pwd='';"
-                + "if(sec!=='OPEN'){pwd=prompt('请输入 '+ssid+' 的密码：');if(pwd===null)return}"
-                + "toast('连接中…');"
-                + "try{var r=await (await fetch('/wifi/connect?ssid='+encodeURIComponent(ssid)"
-                + "+'&sec='+sec+'&pwd='+encodeURIComponent(pwd))).json();toast(r.msg||'已提交')}"
-                + "catch(e){toast('连接请求失败')}}"
-                + "async function checkRoot(){var b=document.getElementById('rootBadge');"
-                + "b.className='badge unk';b.textContent='检测中…';"
-                + "try{var r=await (await fetch('/root/check')).json();"
-                + "b.className='badge '+(r.root?'ok':'no');"
-                + "b.textContent=r.root?'已获取 Root 权限':'未获取 Root 权限'}"
-                + "catch(e){b.className='badge no';b.textContent='检测失败'}}"
-                + "async function launch(pkg){try{var r=await fetch('/launch?pkg='+encodeURIComponent(pkg));"
-                + "toast(await r.text())}catch(err){toast('请求失败：'+err)}}"
-                + "async function sendKey(code){try{var r=await (await fetch('/key?code='+code)).json();"
-                + "toast(r.msg==='ok'?'已发送按键':'发送失败（需 root）')}catch(e){toast('请求失败')}}"
-                + "async function toggleScreen(){var btn=document.getElementById('screenBtn');"
-                + "if(!screenRunning){screenRunning=true;btn.textContent='停止投屏';"
-                + "document.getElementById('screenState').textContent='运行中';"
-                + "document.getElementById('screenEmpty').style.display='none';"
-                + "document.getElementById('screenImg').style.display='block';tickScreen()}"
-                + "else{screenRunning=false;clearTimeout(screenTimer);btn.textContent='开始投屏';"
-                + "document.getElementById('screenState').textContent='已停止'}}"
-                + "async function tickScreen(){if(!screenRunning)return;"
-                + "var img=document.getElementById('screenImg');"
-                + "img.onerror=function(){img.style.opacity=.3};"
-                + "img.onload=function(){img.style.opacity=1};"
-                + "img.src='/screen?t='+Date.now();screenTimer=setTimeout(tickScreen,1200)}"
-                + "function refreshScreen(){if(screenRunning){var img=document.getElementById('screenImg');"
-                + "img.src='/screen?t='+Date.now()}else{toast('请先开始投屏')}}"
-                + "function doTap(cx,cy){if(!screenRunning)return;var img=document.getElementById('screenImg');"
-                + "var r=img.getBoundingClientRect();if(!r.width||!r.height)return;"
-                + "var x=Math.round((cx-r.left)/r.width*img.naturalWidth);"
-                + "var y=Math.round((cy-r.top)/r.height*img.naturalHeight);"
-                + "toast('点击 ('+x+','+y+')');fetch('/tap?x='+x+'&y='+y).catch(function(){})}"
-                + "function showCtx(x,y){var m=document.getElementById('ctxMenu');"
-                + "m.style.display='block';"
-                + "var mw=m.offsetWidth||140,mh=m.offsetHeight||180;"
-                + "m.style.left=Math.min(x,window.innerWidth-mw-8)+'px';"
-                + "m.style.top=Math.min(y,window.innerHeight-mh-8)+'px'}"
-                + "function hideCtx(){document.getElementById('ctxMenu').style.display='none'}"
-                + "function bindScreen(){var img=document.getElementById('screenImg');"
-                + "var box=document.getElementById('screenBox');"
-                + "img.addEventListener('dragstart',function(e){e.preventDefault()});"
-                + "img.addEventListener('mousedown',function(e){touchStart={x:e.clientX,y:e.clientY}});"
-                + "img.addEventListener('mouseup',function(e){if(!touchStart)return;"
-                + "var dx=e.clientX-touchStart.x,dy=e.clientY-touchStart.y;"
-                + "if(Math.abs(dx)<10&&Math.abs(dy)<10)doTap(e.clientX,e.clientY);touchStart=null});"
-                + "img.addEventListener('touchstart',function(e){var t=e.touches[0];"
-                + "touchStart={x:t.clientX,y:t.clientY}},{passive:true});"
-                + "img.addEventListener('touchend',function(e){var t=e.changedTouches[0];"
-                + "if(!touchStart)return;var dx=t.clientX-touchStart.x,dy=t.clientY-touchStart.y;"
-                + "if(Math.abs(dx)<10&&Math.abs(dy)<10)doTap(t.clientX,t.clientY);touchStart=null},{passive:true});"
-                + "box.addEventListener('contextmenu',function(e){e.preventDefault();showCtx(e.clientX,e.clientY)});"
-                + "box.addEventListener('touchstart',function(e){var t=e.touches[0];"
-                + "longPressTimer=setTimeout(function(){showCtx(t.clientX,t.clientY)},550)},{passive:true});"
-                + "box.addEventListener('touchend',function(){clearTimeout(longPressTimer)},{passive:true});"
-                + "box.addEventListener('touchmove',function(){clearTimeout(longPressTimer)},{passive:true});"
-                + "document.addEventListener('click',function(e){if(!e.target.closest||!e.target.closest('#ctxMenu'))hideCtx()})}"
-                + "function agreeNotice(){try{localStorage.setItem('ufi_notice_agreed','1')}catch(e){}"
-                + "document.getElementById('noticeMask').style.display='none'}"
-                + "function checkNotice(){var ok=false;"
-                + "try{ok=localStorage.getItem('ufi_notice_agreed')==='1'}catch(e){}"
-                + "if(!ok)document.getElementById('noticeMask').style.display='flex'}"
-                + "async function powerAction(kind){"
-                + "var msg=kind==='reboot'?'确认重启设备？网页会断开，约 1~2 分钟后恢复。'"
-                + ":'确认关机？关机后设备断电，需重新插电开机。';"
-                + "if(!window.confirm(msg))return;"
-                + "try{var r=await (await fetch('/system/'+kind)).json();"
-                + "toast(r.msg||'命令已下发')}catch(e){toast('命令已下发，网页即将断开')}}"
-                + "checkNotice();"
-                + "bindScreen();loadDevice();loadSmsConfig();loadSms();loadSimAuto();loadAdb();"
-                + "loadScreenConfig();loadAutoWifi();loadUsb();loadNetMode();loadCert();loadUpdate();"
-                + "</script></body></html>";
+    private long parseFirstKb(String line) {
+        try {
+            String[] p = line.trim().split("\\s+");
+            if (p.length > 1) return Long.parseLong(p[1]);
+        } catch (Exception ignored) {
+        }
+        return 0;
     }
 
     private String infoRow(String key, String value) {
         return "<div class=\"cell\"><b>" + escapeHtml(key) + "</b>"
                 + escapeHtml(value) + "</div>";
+    }
+
+    /** 主题设置面板（顶栏「主题」按钮展开）：主题色 / 深色模式 / 自定义背景图片 / 背景遮罩。 */
+    private String themePanelHtml() {
+        return "<div class=\"theme-mask\" id=\"themeMask\" onclick=\"toggleThemePanel()\"></div>"
+                + "<div class=\"theme-panel\" id=\"themePanel\">"
+                + "<div class=\"tp-head\"><b>主题设置</b>"
+                + "<button class=\"tp-close\" onclick=\"toggleThemePanel()\" title=\"关闭\">×</button></div>"
+                + "<div class=\"tp-sec\"><div class=\"tp-k\">主题色</div>"
+                + "<div class=\"swatches\" id=\"themeSwatches\"></div></div>"
+                + "<div class=\"tp-sec tp-line\"><div><div class=\"tp-k\">深色模式</div>"
+                + "<div class=\"tp-desc\">夜间或弱光环境更护眼</div></div>"
+                + "<button class=\"switch\" id=\"darkSw\" onclick=\"toggleDark()\"></button></div>"
+                + "<div class=\"tp-sec\"><div class=\"tp-k\">自定义背景图片</div>"
+                + "<div class=\"tp-desc\">仅保存在当前浏览器，建议选择清晰横图</div>"
+                + "<div class=\"tp-bg-btns\">"
+                + "<label class=\"link-btn\">选择图片<input type=\"file\" id=\"bgFile\" accept=\"image/*\" hidden onchange=\"pickBg(event)\"></label>"
+                + "<button class=\"link-btn\" onclick=\"clearBg()\">清除背景</button>"
+                + "</div></div>"
+                + "<div class=\"tp-sec\" id=\"bgMaskRow\"><div class=\"tp-k\">背景遮罩<span id=\"bgMaskVal\">45%</span></div>"
+                + "<input type=\"range\" id=\"bgMask\" min=\"0\" max=\"90\" step=\"5\" oninput=\"setBgMask(this.value)\">"
+                + "</div>"
+                + "<div class=\"tp-foot\"><button class=\"btn ghost\" onclick=\"resetTheme()\">恢复默认主题</button></div>"
+                + "</div>";
+    }
+
+    /** 单个圆形仪表盘（SVG 环形进度 + 居中读数 + 标签/副标题），由 app.js 的 setGauge 更新。 */
+    private String gaugeHtml(String id, String label, String color) {
+        return "<div class=\"gauge\" id=\"g" + id + "\">"
+                + "<div class=\"gauge-ring\"><svg viewBox=\"0 0 100 100\">"
+                + "<circle class=\"g-bg\" cx=\"50\" cy=\"50\" r=\"42\"/>"
+                + "<circle class=\"g-arc\" id=\"g" + id + "Arc\" cx=\"50\" cy=\"50\" r=\"42\" stroke=\"" + color + "\"/>"
+                + "</svg><div class=\"g-val\"><b id=\"g" + id + "Val\">—</b>"
+                + "<small id=\"g" + id + "Unit\"></small></div></div>"
+                + "<div class=\"g-label\">" + label + "</div>"
+                + "<div class=\"g-sub\" id=\"g" + id + "Sub\">读取中…</div></div>";
     }
 
     private String getParam(String query, String key) {
