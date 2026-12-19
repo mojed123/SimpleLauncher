@@ -8,10 +8,11 @@
 
 ## 下载
 
-编译好的 APK 可在 [Releases](https://github.com/mojed123/SimpleLauncher/releases) 页面下载（最新版 v1.11，armeabi-v7a / x86）。安装后需在系统弹出的选择框里选择「简易桌面」并点「始终」，将其设为默认主屏幕。
+编译好的 APK 可在 [Releases](https://github.com/mojed123/SimpleLauncher/releases) 页面下载（最新版 v1.12，armeabi-v7a / x86）。安装后需在系统弹出的选择框里选择「简易桌面」并点「始终」，将其设为默认主屏幕。
 
 > v1.10 起内置「检测更新」：可在设置页或网页后台检查 GitHub 新版本，并选择直连或镜像源下载安装。
 > v1.11 起设备信息新增「VoLTE 支持检测」：只读判断本机 IMS/VoLTE 支持情况，设置页「关于软件」同步显示检测依据。
+> v1.12 起修复桌面图标问题：按返回键留在桌面不再退出到系统备用桌面（`l.l` / 6K.apk）；应用网格过滤其它主屏幕入口（不再出现 Launcher 图标）；图标标签锁定格宽、超长省略号收尾，不再溢出遮挡相邻标签。
 
 ### 历史版本
 
@@ -27,7 +28,8 @@
 | [安装器 v1.8 配套](https://github.com/mojed123/SimpleLauncher/releases/tag/legacy-installer-v1.8) | 2026-12-10 | v1.8 | 210,668 B / `5f9e793a…` | 企业微信机器人支持粘贴完整 Webhook 地址（自动提取 key，同钉钉） |
 | [v1.9](https://github.com/mojed123/SimpleLauncher/releases/tag/v1.9) | 2026-12-14 | v1.9 / v1.10 | 213,328 B / `f48eb465…` | 邮箱 SMTP 修复（开源时用源码重建；安装器 v1.9/v1.10 内嵌原构建 213,292 B / `f6380948…`，功能一致） |
 | [v1.10](https://github.com/mojed123/SimpleLauncher/releases/tag/v1.10) | 2026-12-16 | v1.11 | 227,905 B / `c6d601c8…` | 检测更新 + GitHub 镜像源 |
-| [v1.11](https://github.com/mojed123/SimpleLauncher/releases/tag/v1.11) | 2026-12-19 | v1.12 | 229,078 B / `ef69f81a…` | VoLTE 支持检测（**当前最新**，推荐下载） |
+| [v1.11](https://github.com/mojed123/SimpleLauncher/releases/tag/v1.11) | 2026-12-19 | v1.12 | 229,078 B / `ef69f81a…` | VoLTE 支持检测 |
+| [v1.12](https://github.com/mojed123/SimpleLauncher/releases/tag/v1.12) | 2026-12-19 | v1.13 | 229,216 B / `acb95337…` | 修复桌面图标：屏蔽返回键退出、过滤备用桌面入口、标签不溢出（**当前最新**，推荐下载） |
 
 - 历史 Release 标题带 `[历史版本]` 前缀，并已设为 `make_latest=false`，不会影响应用内「检测更新」（`/releases/latest` 仍指向最新版）。
 - 旧版 `versionCode=1`，无法直接覆盖 v1.10+（`versionCode` 20/21），系统会按降级拒绝。确需回退可用 `adb install -r -d` 或 Root 下 `pm install -r -d`；卸载新版再装旧版会清空桌面配置。
@@ -40,7 +42,8 @@
 
 ### 桌面启动器
 
-- 应用网格展示所有已安装应用，点击即可打开
+- 应用网格展示所有已安装应用（自动过滤同时声明 HOME 的备用桌面组件），点击即可打开；图标标签单行省略号收尾、不溢出相邻格
+- 默认主屏幕按返回键保持不动（不退出到系统备用桌面）
 - 顶部常驻显示访问地址（本机 + 局域网 IP），窄屏（240dp）自动换行适配
 - 快捷按钮：设置、usb 网络、重启、关机
 - 设置页提供：设为默认主屏幕、获取 Root 权限、关于软件、网页证书、检测更新（含镜像源切换）

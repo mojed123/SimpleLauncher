@@ -6,6 +6,8 @@
     android:gravity="center"
     android:paddingTop="10dp"
     android:paddingBottom="10dp"
+    android:paddingLeft="4dp"
+    android:paddingRight="4dp"
     android:background="?android:attr/selectableItemBackground">
 
     <ImageView
@@ -14,14 +16,18 @@
         android:layout_height="52dp"
         android:scaleType="fitCenter" />
 
+    <!-- 宽度锁死为格宽：超长应用名省略号收尾，绝不横向溢出盖住相邻图标标签 -->
     <TextView
         android:id="@+id/label"
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="6dp"
+        android:paddingLeft="2dp"
+        android:paddingRight="2dp"
         android:ellipsize="end"
         android:gravity="center"
         android:maxLines="1"
+        android:singleLine="true"
         android:textColor="@color/text_primary"
         android:textSize="12sp" />
 </LinearLayout>

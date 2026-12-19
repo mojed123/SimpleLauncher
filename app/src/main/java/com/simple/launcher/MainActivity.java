@@ -26,7 +26,9 @@ import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * 桌面启动器：以网格展示所有可启动应用，点击即可打开；
@@ -144,6 +146,16 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         foreground = false;
+    }
+
+    /**
+     * 简易桌面作为默认主屏幕时，按返回键不应结束自己：
+     * 否则会直接露出系统备用桌面 l.l（6K.apk），它的 5 列图标标签会互相挤压重叠。
+     * 与 AOSP Launcher 一致，主屏按返回键保持不动。
+     */
+    @Override
+    public void onBackPressed() {
+        // 留在桌面，不 finish、不 moveTaskToBack
     }
 
     @Override
@@ -312,12 +324,31 @@ public class MainActivity extends Activity {
         Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
         mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
         List<ResolveInfo> infos = pm.queryIntentActivities(mainIntent, 0);
+
+        // 过滤掉同时声明了 HOME 的「桌面」组件（例如系统备用桌面 l.l，标签显示为 Launcher）：
+        // 它只是主屏幕实现，不应作为普通应用出现在桌面网格里，点进去会露出那套图标挤压的备用桌面。
+        Set<String> homeComponents = new HashSet<>();
+        try {
+            Intent homeIntent = new Intent(Intent.ACTION_MAIN);
+            homeIntent.addCategory(Intent.CATEGORY_HOME);
+            List<ResolveInfo> homes = pm.queryIntentActivities(homeIntent, 0);
+            if (homes != null) {
+                for (ResolveInfo hr : homes) {
+                    if (hr != null && hr.activityInfo != null) {
+                        homeComponents.add(hr.activityInfo.packageName + "/" + hr.activityInfo.name);
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
         apps.clear();
         final String selfPkg = getPackageName();
         for (ResolveInfo ri : infos) {
             if (ri == null || ri.activityInfo == null) continue;
             String pkg = ri.activityInfo.packageName;
             if (pkg == null || pkg.equals(selfPkg)) continue;
+            if (homeComponents.contains(pkg + "/" + ri.activityInfo.name)) continue;
 
             AppInfo info = new AppInfo();
             info.label = ri.loadLabel(pm).toString();
