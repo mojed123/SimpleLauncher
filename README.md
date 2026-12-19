@@ -13,6 +13,27 @@
 > v1.10 起内置「检测更新」：可在设置页或网页后台检查 GitHub 新版本，并选择直连或镜像源下载安装。
 > v1.11 起设备信息新增「VoLTE 支持检测」：只读判断本机 IMS/VoLTE 支持情况，设置页「关于软件」同步显示检测依据。
 
+### 历史版本
+
+早期（v1.9 之前）桌面内部 `versionName` 固定为 `1.0`、`versionCode` 固定为 `1`，当年未随构建递增，因此历史版本按**配套的「纸盒 410 桌面安装器」版本**标注并命名。以下均为测试版归档，**仅用于旧设备回退、行为对照与留档，新装请下载最新版**：
+
+| 版本（下载） | 构建日期 | 配套安装器 | APK 大小 / MD5 | 说明 |
+| --- | --- | --- | --- | --- |
+| [开发原型](https://github.com/mojed123/SimpleLauncher/releases/tag/legacy-prototype-20261108) | 2026-11-08 | — | release 34,791 B / `35a95f67…`<br>debug 52,192 B / `cf4c4d1e…` | 最早的骨架原型，仅网页服务与 WiFi 基础；debug 版为调试签名，**不建议安装** |
+| [安装器 v1.2 配套](https://github.com/mojed123/SimpleLauncher/releases/tag/legacy-installer-v1.2) | 2026-11-11 | v1.2 | 206,997 B / `e6a49842…` | 基础桌面（未 Root / 已 Root 两种安装模式） |
+| [安装器 v1.3 配套](https://github.com/mojed123/SimpleLauncher/releases/tag/legacy-installer-v1.3) | 2026-11-20 | v1.3 | 209,494 B / `0b58ffcc…` | 钉钉 / 企微推送修复（TLS 1.2）、开机关移动数据、WiFi 已保存优先、短信远控、顶栏 2×2 适配窄屏 |
+| [安装器 v1.4 配套](https://github.com/mojed123/SimpleLauncher/releases/tag/legacy-installer-v1.4) | 2026-11-21 | v1.4 | 209,648 B / `fdcb45b6…` | 同期配套构建（该版更新主要为安装器新增 vivo USB 驱动检测） |
+| [安装器 v1.5–v1.7 配套](https://github.com/mojed123/SimpleLauncher/releases/tag/legacy-installer-v1.5) | 2026-11-21 | v1.5 / v1.6 / v1.7 | 210,415 B / `4b0e7050…` | WiFi 连接逻辑重构（配置先落盘 + 30 秒看门狗重连）、新网络优先去重；安装器 v1.5–v1.7 内嵌同一个 APK |
+| [安装器 v1.8 配套](https://github.com/mojed123/SimpleLauncher/releases/tag/legacy-installer-v1.8) | 2026-12-10 | v1.8 | 210,668 B / `5f9e793a…` | 企业微信机器人支持粘贴完整 Webhook 地址（自动提取 key，同钉钉） |
+| [v1.9](https://github.com/mojed123/SimpleLauncher/releases/tag/v1.9) | 2026-12-14 | v1.9 / v1.10 | 213,328 B / `f48eb465…` | 邮箱 SMTP 修复（开源时用源码重建；安装器 v1.9/v1.10 内嵌原构建 213,292 B / `f6380948…`，功能一致） |
+| [v1.10](https://github.com/mojed123/SimpleLauncher/releases/tag/v1.10) | 2026-12-16 | v1.11 | 227,905 B / `c6d601c8…` | 检测更新 + GitHub 镜像源 |
+| [v1.11](https://github.com/mojed123/SimpleLauncher/releases/tag/v1.11) | 2026-12-19 | v1.12 | 229,078 B / `ef69f81a…` | VoLTE 支持检测（**当前最新**，推荐下载） |
+
+- 历史 Release 标题带 `[历史版本]` 前缀，并已设为 `make_latest=false`，不会影响应用内「检测更新」（`/releases/latest` 仍指向最新版）。
+- 旧版 `versionCode=1`，无法直接覆盖 v1.10+（`versionCode` 20/21），系统会按降级拒绝。确需回退可用 `adb install -r -d` 或 Root 下 `pm install -r -d`；卸载新版再装旧版会清空桌面配置。
+- 除开发原型 debug 版外，历史 APK 与现行版本使用同一 Release 签名证书（SHA-256 `E8:20:A3:57:…:17:2F:D5`）。
+- 仓库源码 2026-12-16 才开源并初始化 Git 历史，历史 Release 页面自动附带的 "Source code" 压缩包**不是**当年对应源码，仅指向开源时快照。
+
 ---
 
 ## 功能特性
