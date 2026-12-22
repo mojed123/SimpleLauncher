@@ -952,18 +952,6 @@ public class HttpServer implements Runnable {
                 .append("<nav class=\"nav\">")
                 .append("<button class=\"nav-item active\" id=\"tab0\" onclick=\"showTab(0)\">")
                 .append("<svg viewBox=\"0 0 24 24\"><path d=\"M3 10.5 12 3l9 7.5\"/><path d=\"M5 9.5V21h14V9.5\"/></svg><span>首页</span></button>")
-                .append("<div class=\"sub-jumps\" id=\"subJumps\">")
-                .append("<button class=\"pill\" data-sub=\"sub-device\" onclick=\"jumpSec(this,'sub-device')\">设备信息</button>")
-                .append("<button class=\"pill\" data-sub=\"sub-switch\" onclick=\"jumpSec(this,'sub-switch')\">快捷开关</button>")
-                .append("<button class=\"pill\" data-sub=\"sub-sim\" onclick=\"jumpSec(this,'sub-sim')\">SIM 卡</button>")
-                .append("<button class=\"pill\" data-sub=\"sub-net\" onclick=\"jumpSec(this,'sub-net')\">网络模式</button>")
-                .append("<button class=\"pill\" data-sub=\"sub-adb\" onclick=\"jumpSec(this,'sub-adb')\">无线 ADB</button>")
-                .append("<button class=\"pill\" data-sub=\"sub-root\" onclick=\"jumpSec(this,'sub-root')\">Root 权限</button>")
-                .append("<button class=\"pill\" data-sub=\"sub-about\" onclick=\"jumpSec(this,'sub-about')\">关于本机</button>")
-                .append("<button class=\"pill\" data-sub=\"sub-cert\" onclick=\"jumpSec(this,'sub-cert')\">网页证书</button>")
-                .append("<button class=\"pill\" data-sub=\"sub-update\" onclick=\"jumpSec(this,'sub-update')\">软件更新</button>")
-                .append("<button class=\"pill\" data-sub=\"sub-sys\" onclick=\"jumpSec(this,'sub-sys')\">系统信息</button>")
-                .append("</div>")
                 .append("<button class=\"nav-item\" id=\"tab1\" onclick=\"showTab(1)\">")
                 .append("<svg viewBox=\"0 0 24 24\"><path d=\"M2 8.5a15 15 0 0 1 20 0\"/><path d=\"M5 12a10 10 0 0 1 14 0\"/><path d=\"M8.5 15.5a5 5 0 0 1 7 0\"/><path d=\"M12 19h.01\"/></svg><span>WiFi 设置</span></button>")
                 .append("<button class=\"nav-item\" id=\"tab2\" onclick=\"showTab(2)\">")
@@ -972,6 +960,10 @@ public class HttpServer implements Runnable {
                 .append("<svg viewBox=\"0 0 24 24\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1.5\"/></svg><span>应用管理</span></button>")
                 .append("<button class=\"nav-item\" id=\"tab4\" onclick=\"showTab(4)\">")
                 .append("<svg viewBox=\"0 0 24 24\"><path d=\"M21 12a8 8 0 0 1-11.6 7.1L4 21l1.9-5.4A8 8 0 1 1 21 12z\"/></svg><span>短信转发</span></button>")
+                .append("<button class=\"nav-item\" id=\"tab5\" onclick=\"showTab(5)\">")
+                .append("<svg viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 11v5\"/><path d=\"M12 8h.01\"/></svg><span>关于本机</span></button>")
+                .append("<button class=\"nav-item\" id=\"tab6\" onclick=\"showTab(6)\">")
+                .append("<svg viewBox=\"0 0 24 24\"><path d=\"M12 3v12\"/><path d=\"m7 10 5 5 5-5\"/><path d=\"M4 20h16\"/></svg><span>软件更新</span></button>")
                 .append("</nav>")
                 .append("<div class=\"side-foot\"><button class=\"nav-item\" onclick=\"powerAction('reboot')\">")
                 .append("<svg viewBox=\"0 0 24 24\"><path d=\"M21 12a9 9 0 1 1-2.6-6.4\"/><path d=\"M21 3v6h-6\"/></svg><span>重启设备</span></button></div>")
@@ -986,8 +978,19 @@ public class HttpServer implements Runnable {
                 .append(themePanelHtml())
                 .append("<div class=\"content\">");
 
-        // ---------- 第一页：首页（概览 + 各子页；侧边栏跳转按钮切换显示） ----------
+        // ---------- 第一页：首页（跳转胶囊行 + 概览 + 各子页） ----------
         h.append("<div id=\"page0\">");
+        // 内容区横向胶囊跳转行：切换首页各子页（放在子页容器上方，切换子页时始终可见）
+        // 设备信息 / 关于本机 / 系统信息 已合并到侧栏「关于本机」页；
+        // 网页证书 / 软件更新 已合并到侧栏「软件更新」页
+        h.append("<div class=\"jump-pills\" id=\"subJumps\">")
+                .append("<button class=\"pill active\" data-sub=\"sub-home\" onclick=\"jumpSec(this,'sub-home')\">总览</button>")
+                .append("<button class=\"pill\" data-sub=\"sub-switch\" onclick=\"jumpSec(this,'sub-switch')\">快捷开关</button>")
+                .append("<button class=\"pill\" data-sub=\"sub-sim\" onclick=\"jumpSec(this,'sub-sim')\">SIM 卡</button>")
+                .append("<button class=\"pill\" data-sub=\"sub-net\" onclick=\"jumpSec(this,'sub-net')\">网络模式</button>")
+                .append("<button class=\"pill\" data-sub=\"sub-adb\" onclick=\"jumpSec(this,'sub-adb')\">无线 ADB</button>")
+                .append("<button class=\"pill\" data-sub=\"sub-root\" onclick=\"jumpSec(this,'sub-root')\">Root 权限</button>")
+                .append("</div>");
 
         // 子页：首页概览（仪表盘 + 状态卡）
         h.append("<div class=\"subpage\" id=\"sub-home\">")
@@ -1016,12 +1019,6 @@ public class HttpServer implements Runnable {
                 .append(escapeHtml(NetworkUtils.getWifiSsid(context))).append("</span></div>")
                 .append("<div class=\"if-chip\"><b>移动数据</b><span id=\"ifData\">加载中…</span></div>")
                 .append("</div></div></div></div>");
-
-        // 子页：设备信息（整行卡片，对应旧版第一页的实时状态网格）
-        h.append("<div class=\"subpage\" id=\"sub-device\" style=\"display:none\">")
-                .append("<div class=\"card sec-card\" id=\"sec-device\"><div class=\"card-title\">设备信息")
-                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadDevice()\">刷新</button></div></div>")
-                .append("<div class=\"info-grid\" id=\"deviceInfo\"><div class=\"muted\">加载中…</div></div></div></div>");
 
         // 子页：快捷开关
         h.append("<div class=\"subpage\" id=\"sub-switch\" style=\"display:none\">")
@@ -1083,78 +1080,13 @@ public class HttpServer implements Runnable {
                 .append("<div class=\"status-row\"><span id=\"rootBadge\" class=\"badge unk\">未检查</span>")
                 .append("<button class=\"btn ghost\" onclick=\"checkRoot()\">检查 / 获取 Root</button></div></div></div>");
 
-        // 子页：关于本机
-        h.append("<div class=\"subpage\" id=\"sub-about\" style=\"display:none\">")
-                .append("<div class=\"card sec-card\" id=\"sec-about\"><div class=\"card-title\">关于本机</div>")
-                .append("<div class=\"info-grid\" id=\"aboutInfo\"><div class=\"muted\">加载中…</div></div></div></div>");
-
-        // 子页：网页证书 + 电源
-        h.append("<div class=\"subpage\" id=\"sub-cert\" style=\"display:none\">")
-                .append("<div class=\"card sec-card\" id=\"sec-cert\"><div class=\"card-title\">关于本网页")
-                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadCert()\">刷新</button></div></div>")
-                .append("<div class=\"muted\">简易桌面内置网页后台 · 网页证书为 Mozilla CA 根证书包，")
-                .append("用于本页发起的 HTTPS 请求与短信转发。</div>")
-                .append("<div class=\"form\"><label>网页证书更新</label>")
-                .append("<select id=\"certMode\" onchange=\"setCertMode(this.value)\">")
-                .append("<option value=\"never\">从不更新</option><option value=\"1\">1天</option>")
-                .append("<option value=\"15\">15天</option><option value=\"30\">30天</option>")
-                .append("<option value=\"once\">一次更新（立即更新一次，之后不再自动）</option></select></div>")
-                .append("<div class=\"status-row\" style=\"margin-top:10px\">")
-                .append("<button class=\"btn ghost\" onclick=\"updateCertOnce()\">立即更新一次</button>")
-                .append("<span class=\"muted\" id=\"certState\">加载中…</span></div>")
-                .append("<div class=\"info-grid\" id=\"certInfo\" style=\"margin-top:12px\"></div>")
-                .append("<div class=\"muted\" style=\"margin-top:8px\">更新包仅保存在本机应用目录，校验通过才替换，失败自动保留原证书。</div>")
-                .append("<div class=\"status-row\" style=\"margin-top:12px\">")
-                .append("<button class=\"btn ghost\" onclick=\"powerAction('reboot')\">重启设备</button>")
-                .append("<button class=\"btn ghost\" onclick=\"powerAction('poweroff')\">关机设备</button></div>")
-                .append("<div class=\"muted\" style=\"margin-top:8px\">重启约 1~2 分钟恢复；关机后设备直接断电，需重新插电开机。")
-                .append("执行后本网页连接断开属正常现象。</div></div></div>");
-
-        // 子页：软件更新
-        h.append("<div class=\"subpage\" id=\"sub-update\" style=\"display:none\">")
-                .append("<div class=\"card sec-card\" id=\"sec-update\"><div class=\"card-title\">软件更新")
-                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadUpdate()\">刷新</button></div></div>")
-                .append("<div class=\"muted\" id=\"updateState\">当前版本：加载中…</div>")
-                .append("<div class=\"form\"><label>更新源 / 镜像源（下载失败自动切换备用源）</label>")
-                .append("<select id=\"updateMirror\" onchange=\"setUpdateMirror(this.value)\"></select></div>")
-                .append("<div class=\"form\" id=\"updateCustomWrap\" style=\"display:none\">")
-                .append("<label>自定义镜像前缀（拼在 GitHub 原始地址前，例如 https://gh-proxy.com/）</label>")
-                .append("<input id=\"updateCustomPrefix\" placeholder=\"https://example.com/\">")
-                .append("<div class=\"status-row\" style=\"margin-top:8px\">")
-                .append("<button class=\"btn ghost\" onclick=\"saveUpdateCustom()\">保存镜像</button></div></div>")
-                .append("<div class=\"status-row\" style=\"margin-top:10px\">")
-                .append("<button class=\"btn\" onclick=\"checkUpdate()\">检测更新</button>")
-                .append("<button class=\"btn ghost\" id=\"updateInstallBtn\" style=\"display:none\" onclick=\"installUpdate()\">下载并安装</button></div>")
-                .append("<div class=\"muted\" id=\"updateProgress\" style=\"margin-top:8px\"></div>")
-                .append("<div class=\"muted\" id=\"updateNotes\" style=\"white-space:pre-wrap;margin-top:6px\"></div>")
-                .append("<div class=\"muted\" style=\"margin-top:8px\">检查走 GitHub Releases（API 限流或失败时改用 releases/latest 重定向探测）；")
-                .append("有 Root 时静默安装，无 Root 时调起系统安装界面。若桌面正在重启导致读取状态失败，稍等几秒刷新即可。</div></div></div>");
-
-        // 子页：系统信息
-        h.append("<div class=\"subpage\" id=\"sub-sys\" style=\"display:none\">")
-                .append("<div class=\"card sec-card\" id=\"sec-sys\"><div class=\"card-title\">系统信息")
-                .append("<span class=\"sub\">实时采样</span>")
-                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadMetrics()\">刷新</button></div></div>")
-                .append("<div class=\"metric\"><div class=\"metric-k\">CPU 使用率</div>")
-                .append("<div class=\"track\"><div class=\"fill\" id=\"cpuFill\" style=\"width:0%\"></div></div>")
-                .append("<div class=\"metric-v\" id=\"cpuVal\">读取中…</div></div>")
-                .append("<div class=\"metric\"><div class=\"metric-k\">内存使用率</div>")
-                .append("<div class=\"track\"><div class=\"fill\" id=\"memFill\" style=\"width:0%\"></div></div>")
-                .append("<div class=\"metric-v\" id=\"memVal\">读取中…</div></div>")
-                .append("<div class=\"metric\"><div class=\"metric-k\">信号强度</div>")
-                .append("<div class=\"track\"><div class=\"fill blue\" id=\"sigFill\" style=\"width:0%\"></div></div>")
-                .append("<div class=\"metric-v\" id=\"sigVal\">—</div></div>")
-                .append("<div class=\"info-grid sys-meta\">")
-                .append(cellHtml("设备型号", Build.MANUFACTURER + " " + Build.MODEL))
-                .append(cellHtml("Android 版本", Build.VERSION.RELEASE + "（API " + Build.VERSION.SDK_INT + "）"))
-                .append(cellHtml("内核版本", DeviceInfoUtils.getKernelVersion()))
-                .append("<div class=\"cell\"><b>运行时长</b><span id=\"metaUptime\">读取中…</span></div>")
-                .append("</div></div></div>");
-
         h.append("</div>"); // #page0
 
         // ---------- 第二页：WiFi 设置 ----------
-        h.append("<div id=\"page1\" style=\"display:none\"><div class=\"cols\">")
+        // 两列独立排布（flex 列）：左列 WiFi 模式 + WiFi 管理，右列 开机自动连接 + USB 网络共享，
+        // 避免 CSS Grid 行对齐导致短卡片下方出现大片空白
+        h.append("<div id=\"page1\" style=\"display:none\"><div class=\"wifi-cols\">")
+                .append("<div class=\"wifi-col\">")
                 .append("<div class=\"card\"><div class=\"card-title\">WiFi 模式</div><div class=\"mode-btns\">")
                 .append("<button class=\"mode-btn\" id=\"modeAp\" onclick=\"setMode('ap')\">热点模式")
                 .append("<small>设备共享 4G 给其它设备</small></button>")
@@ -1162,6 +1094,12 @@ public class HttpServer implements Runnable {
                 .append("<small>设备连接已有 WiFi 网络</small></button></div>")
                 .append("<div class=\"muted\" style=\"margin-top:10px\">热点模式与 WiFi 模式互斥，切换会短暂断开当前网页连接。</div></div>")
 
+                .append("<div class=\"card\"><div class=\"card-title\">WiFi 管理")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"scanWifi()\">扫描</button></div></div>")
+                .append("<div id=\"wifiList\"><div class=\"muted\">点击「扫描」查看附近 WiFi（WiFi 模式下可用）</div></div></div>")
+                .append("</div>")
+
+                .append("<div class=\"wifi-col\">")
                 .append("<div class=\"card\"><div class=\"card-title\">开机自动连接 WiFi")
                 .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadAutoWifi()\">刷新</button></div></div>")
                 .append("<div class=\"sw\"><div><div class=\"k\">自动连接</div><div class=\"v\" id=\"autoWifiState\">加载中…</div></div>")
@@ -1178,10 +1116,6 @@ public class HttpServer implements Runnable {
                 .append("<button class=\"btn ghost\" onclick=\"connectAutoWifiNow()\">立即连接</button></div>")
                 .append("<div class=\"muted\" id=\"autoWifiInfo\" style=\"margin-top:8px\"></div></div></div>")
 
-                .append("<div class=\"card\"><div class=\"card-title\">WiFi 管理")
-                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"scanWifi()\">扫描</button></div></div>")
-                .append("<div id=\"wifiList\"><div class=\"muted\">点击「扫描」查看附近 WiFi（WiFi 模式下可用）</div></div></div>")
-
                 .append("<div class=\"card\"><div class=\"card-title\">USB 网络共享")
                 .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadUsb()\">刷新</button></div></div>")
                 .append("<div class=\"sw\"><div><div class=\"k\">开机自动开启</div>")
@@ -1190,6 +1124,7 @@ public class HttpServer implements Runnable {
                 .append("<div class=\"status-row\" style=\"margin-top:10px\">")
                 .append("<button class=\"btn\" onclick=\"usbToggle()\">立即开启 USB 网络</button></div>")
                 .append("<div class=\"muted\" id=\"usbInfo\" style=\"margin-top:8px\"></div></div>")
+                .append("</div>")
                 .append("</div></div>");
 
         // ---------- 第三页：网页投屏 ----------
@@ -1311,6 +1246,68 @@ public class HttpServer implements Runnable {
                 .append("</div></div>");
 
         h.append("</div>"); // #page4
+
+        // ---------- 第六页：关于本机（设备信息 + 关于本机 + 系统信息 合并页） ----------
+        h.append("<div id=\"page5\" style=\"display:none\">")
+                .append("<div class=\"card sec-card\" id=\"sec-device\"><div class=\"card-title\">设备信息")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadDevice()\">刷新</button></div></div>")
+                .append("<div class=\"info-grid\" id=\"deviceInfo\"><div class=\"muted\">加载中…</div></div></div>")
+                .append("<div class=\"card sec-card\" id=\"sec-about\"><div class=\"card-title\">关于本机</div>")
+                .append("<div class=\"info-grid\" id=\"aboutInfo\"><div class=\"muted\">加载中…</div></div></div>")
+                .append("<div class=\"card sec-card\" id=\"sec-sys\"><div class=\"card-title\">系统信息")
+                .append("<span class=\"sub\">实时采样</span>")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadMetrics()\">刷新</button></div></div>")
+                .append("<div class=\"metric\"><div class=\"metric-k\">CPU 使用率</div>")
+                .append("<div class=\"track\"><div class=\"fill\" id=\"cpuFill\" style=\"width:0%\"></div></div>")
+                .append("<div class=\"metric-v\" id=\"cpuVal\">读取中…</div></div>")
+                .append("<div class=\"metric\"><div class=\"metric-k\">内存使用率</div>")
+                .append("<div class=\"track\"><div class=\"fill\" id=\"memFill\" style=\"width:0%\"></div></div>")
+                .append("<div class=\"metric-v\" id=\"memVal\">读取中…</div></div>")
+                .append("<div class=\"metric\"><div class=\"metric-k\">信号强度</div>")
+                .append("<div class=\"track\"><div class=\"fill blue\" id=\"sigFill\" style=\"width:0%\"></div></div>")
+                .append("<div class=\"metric-v\" id=\"sigVal\">—</div></div>")
+                .append("<div class=\"info-grid sys-meta\">")
+                .append("<div class=\"cell\"><b>运行时长</b><span id=\"metaUptime\">读取中…</span></div>")
+                .append("</div></div></div>");
+
+        // ---------- 第七页：软件更新（软件更新 + 网页证书/电源 合并页） ----------
+        h.append("<div id=\"page6\" style=\"display:none\">")
+                .append("<div class=\"card sec-card\" id=\"sec-update\"><div class=\"card-title\">软件更新")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadUpdate()\">刷新</button></div></div>")
+                .append("<div class=\"muted\" id=\"updateState\">当前版本：加载中…</div>")
+                .append("<div class=\"form\"><label>更新源 / 镜像源（下载失败自动切换备用源）</label>")
+                .append("<select id=\"updateMirror\" onchange=\"setUpdateMirror(this.value)\"></select></div>")
+                .append("<div class=\"form\" id=\"updateCustomWrap\" style=\"display:none\">")
+                .append("<label>自定义镜像前缀（拼在 GitHub 原始地址前，例如 https://gh-proxy.com/）</label>")
+                .append("<input id=\"updateCustomPrefix\" placeholder=\"https://example.com/\">")
+                .append("<div class=\"status-row\" style=\"margin-top:8px\">")
+                .append("<button class=\"btn ghost\" onclick=\"saveUpdateCustom()\">保存镜像</button></div></div>")
+                .append("<div class=\"status-row\" style=\"margin-top:10px\">")
+                .append("<button class=\"btn\" onclick=\"checkUpdate()\">检测更新</button>")
+                .append("<button class=\"btn ghost\" id=\"updateInstallBtn\" style=\"display:none\" onclick=\"installUpdate()\">下载并安装</button></div>")
+                .append("<div class=\"muted\" id=\"updateProgress\" style=\"margin-top:8px\"></div>")
+                .append("<div class=\"muted\" id=\"updateNotes\" style=\"white-space:pre-wrap;margin-top:6px\"></div>")
+                .append("<div class=\"muted\" style=\"margin-top:8px\">检查走 GitHub Releases（API 限流或失败时改用 releases/latest 重定向探测）；")
+                .append("有 Root 时静默安装，无 Root 时调起系统安装界面。若桌面正在重启导致读取状态失败，稍等几秒刷新即可。</div></div>")
+                .append("<div class=\"card sec-card\" id=\"sec-cert\"><div class=\"card-title\">关于本网页")
+                .append("<div class=\"act\"><button class=\"link-btn\" onclick=\"loadCert()\">刷新</button></div></div>")
+                .append("<div class=\"muted\">简易桌面内置网页后台 · 网页证书为 Mozilla CA 根证书包，")
+                .append("用于本页发起的 HTTPS 请求与短信转发。</div>")
+                .append("<div class=\"form\"><label>网页证书更新</label>")
+                .append("<select id=\"certMode\" onchange=\"setCertMode(this.value)\">")
+                .append("<option value=\"never\">从不更新</option><option value=\"1\">1天</option>")
+                .append("<option value=\"15\">15天</option><option value=\"30\">30天</option>")
+                .append("<option value=\"once\">一次更新（立即更新一次，之后不再自动）</option></select></div>")
+                .append("<div class=\"status-row\" style=\"margin-top:10px\">")
+                .append("<button class=\"btn ghost\" onclick=\"updateCertOnce()\">立即更新一次</button>")
+                .append("<span class=\"muted\" id=\"certState\">加载中…</span></div>")
+                .append("<div class=\"info-grid\" id=\"certInfo\" style=\"margin-top:12px\"></div>")
+                .append("<div class=\"muted\" style=\"margin-top:8px\">更新包仅保存在本机应用目录，校验通过才替换，失败自动保留原证书。</div>")
+                .append("<div class=\"status-row\" style=\"margin-top:12px\">")
+                .append("<button class=\"btn ghost\" onclick=\"powerAction('reboot')\">重启设备</button>")
+                .append("<button class=\"btn ghost\" onclick=\"powerAction('poweroff')\">关机设备</button></div>")
+                .append("<div class=\"muted\" style=\"margin-top:8px\">重启约 1~2 分钟恢复；关机后设备直接断电，需重新插电开机。")
+                .append("执行后本网页连接断开属正常现象。</div></div></div>");
 
         h.append("</div>"); // .content
         h.append("</main></div>"); // main + .layout

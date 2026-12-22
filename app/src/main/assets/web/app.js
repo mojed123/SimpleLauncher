@@ -1,6 +1,6 @@
 /* 简易桌面 · 设备后台脚本（lede 风格重构版） */
-var PAGES = 5;
-var PAGE_TITLES = ['首页', 'WiFi 设置', '网页投屏', '应用管理', '短信与转发'];
+var PAGES = 7;
+var PAGE_TITLES = ['首页', 'WiFi 设置', '网页投屏', '应用管理', '短信与转发', '关于本机', '软件更新'];
 var screenTimer = null, screenRunning = false;
 var touchStart = null, longPressTimer = null;
 var screenCfg = { display: 0, rotation: 0, background: true };
@@ -27,8 +27,6 @@ function showTab(i) {
   }
   var title = document.getElementById('pageTitle');
   if (title) title.textContent = PAGE_TITLES[i] || '设备后台';
-  var sj = document.getElementById('subJumps');
-  if (sj) sj.style.display = (i === 0 ? '' : 'none');
   if (i === 0) showSub('sub-home', '');
 }
 /* 首页子页切换：每个跳转按钮对应一个独立节点（子页），只显示所选那个 */
@@ -37,7 +35,7 @@ function showSub(id, label) {
   for (var i = 0; i < pages.length; i++) {
     pages[i].style.display = (pages[i].id === id ? '' : 'none');
   }
-  var pills = document.querySelectorAll('.sub-jumps .pill');
+  var pills = document.querySelectorAll('#subJumps .pill');
   for (var j = 0; j < pills.length; j++) {
     pills[j].className = 'pill' + (pills[j].getAttribute('data-sub') === id ? ' active' : '');
   }
@@ -46,7 +44,7 @@ function showSub(id, label) {
   window.scrollTo(0, 0);
 }
 function jumpSec(btn, id) {
-  showSub(id, btn ? btn.textContent : '');
+  showSub(id, (id === 'sub-home' ? '' : (btn ? btn.textContent : '')));
 }
 function setSw(btn, on) { if (btn) btn.className = 'switch' + (on ? ' on' : ''); }
 function sigBar(l) {
@@ -111,8 +109,8 @@ async function loadDevice() {
       + cell('无障碍服务', d.accessibilityEnabled ? '已开启' : '未开启');
     var devBox = document.getElementById('deviceInfo');
     if (devBox) devBox.innerHTML = h;
-    var about = cell('基带版本', d.baseband) + cell('设备型号', d.model) + cell('厂商', d.manufacturer)
-      + cell('硬件平台', d.hardware) + cell('内核版本', d.kernel) + cell('Android 版本', d.android)
+    var about = cell('基带版本', d.baseband) + cell('厂商', d.manufacturer)
+      + cell('硬件平台', d.hardware) + cell('内核版本', d.kernel)
       + cell('设备类别（APK 识别）', d.deviceLabel || '未知')
       + cell('VoLTE 检测', (d.volte || '未知') + '（' + (d.volteDetail || '') + '）');
     document.getElementById('aboutInfo').innerHTML = about;
